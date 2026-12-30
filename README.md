@@ -28,7 +28,7 @@ What Weft won't do:
 Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note means the rules ran, not that the note is clean. Known gaps today:
 
 - `.env` and JSON style keys (`DB_PASSWORD=...`, `"password": "..."`), passwords inside URLs, Chinese labels such as `密码：`, and many token formats (JWT, Google and Stripe keys) are not redacted.
-- Secrets, emails and phone numbers written directly against Chinese text are not redacted.
+- Full-width digits and brackets (`（010）`) are not recognised in phone numbers.
 - Search matches the raw note, so a redacted value can be probed; a snippet of a multi-line secret can show part of it.
 - A symlinked note that points outside the vault is read by search and link suggestions.
 - Some ordinary text is redacted by mistake (`password: required`, long numbers). Use `dry_run` to check a capture that matters.

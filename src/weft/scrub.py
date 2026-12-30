@@ -28,6 +28,17 @@ def _looks_like_phone(match: re.Match[str]) -> bool:
     return len(text) == 10 or (len(text) == 11 and text.startswith("1"))
 
 
+# Boundaries are ASCII on purpose. Python's default \b and \w count Chinese
+# characters as word characters, so a key, address or number written directly
+# against Chinese text ("密钥sk-...", "电话138...") had no boundary and passed.
+_START = r"(?a:\b)"
+_END = r"(?a:\b)"
+# A value after "password:" ends at whitespace, or at Chinese punctuation that
+# is not followed by ASCII: that keeps the rest of a Chinese sentence without
+# leaking the tail of a password like "Abc！23secret".
+_PUNCT = "，。；：！？、（）「」“”"
+_VALUE = rf"\S(?:[^\s{_PUNCT}]|[{_PUNCT}](?=[!-~]))*"
+
 # Order matters: credentials run first so a token is never half-eaten by a
 # later pattern (an email-looking fragment inside a key, for example).
 # \s after password/api key is deliberate: the value may sit on the next line,
@@ -37,25 +48,34 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "credential",
         re.compile(
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
-            r"|\bsk-[A-Za-z0-9_-]{8,}"
-            r"|\bgithub_pat_[A-Za-z0-9_]{20,}"
-            r"|\bgh[pousr]_[A-Za-z0-9]{20,}"
-            r"|\bxox[baprs]-[A-Za-z0-9-]{10,}"
-            r"|\bAKIA[0-9A-Z]{16}\b"
-            r"|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{8,}=*"
-            r"|(?i:\bpassword\s*[:=]\s*)\S+"
-            r"|(?i:\bapi[_-]?key\s*[:=]\s*)\S+"
+            rf"|{_START}sk-[A-Za-z0-9_-]{{8,}}"
+            rf"|{_START}github_pat_[A-Za-z0-9_]{{20,}}"
+            rf"|{_START}gh[pousr]_[A-Za-z0-9]{{20,}}"
+            rf"|{_START}xox[baprs]-[A-Za-z0-9-]{{10,}}"
+            rf"|{_START}AKIA[0-9A-Z]{{16}}{_END}"
+            rf"|{_START}(?i:bearer\s+)[A-Za-z0-9._~+/-]{{8,}}=*"
+            rf"|{_START}(?i:password\s*[:=]\s*){_VALUE}"
+            rf"|{_START}(?i:api[_-]?key\s*[:=]\s*){_VALUE}"
         ),
     ),
     (
+        # The lookbehind lets a match start only at the beginning of a run of
+        # address characters. That keeps long runs without an "@" linear
+        # (the old pattern was quadratic) and still redacts a long name whole.
         "email",
-        re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+        re.compile(
+            # The group repeats so that back-to-back addresses are all taken.
+            r"(?<![A-Za-z0-9._%+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})+" + _END
+        ),
     ),
     (
         # 10+ digits with common separators. Dates (2026-10-14) and short
         # numbers do not match.
         "phone",
-        re.compile(r"(?<![\w.])\+?\d{1,3}?[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{4}(?!\w)"),
+        re.compile(
+            r"(?<![A-Za-z0-9_.])\+?\d{1,3}?[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{4}"
+            r"(?![A-Za-z0-9_])"
+        ),
     ),
 )
 
