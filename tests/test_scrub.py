@@ -170,8 +170,23 @@ def test_a_very_long_address_is_redacted_whole():
 
 @pytest.mark.parametrize(
     "text",
-    ["a." * 50_000, "ab-" * 33_000, "a@" + "a." * 50_000, "1 " * 50_000],
-    ids=["dots", "hyphens", "long-domain", "digits"],
+    [
+        "a." * 50_000,
+        "ab-" * 33_000,
+        "a@" + "a." * 50_000,
+        "1 " * 50_000,
+        "token:" * 16_000,
+        "token:{{" * 12_000,
+        "密码是" * 33_000,
+        "token:“" * 14_000,
+        "token: “a " * 11_000,
+        "password = f(," * 7_000,
+        "| password " * 9_000,
+    ],
+    ids=[
+        "dots", "hyphens", "long-domain", "digits", "keys", "templates", "labels", "curly",
+        "curly-text", "calls", "cells",
+    ],  # fmt: skip
 )
 def test_adversarial_input_finishes_quickly(text):
     """100 KB of address-like noise must not stall every search and capture."""
@@ -198,3 +213,117 @@ def test_capture_keeps_chinese_adjacent_secrets_out_of_body_and_file_name(tmp_pa
     for written in (note.name, note.read_text(encoding="utf-8")):
         assert "alice" not in written
         assert "13812345678" not in written
+
+
+R = "[REDACTED:credential]"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("DB_PASSWORD=hunter2", R),
+        ('DB_PASSWORD="two words 9" # prod', f"{R} # prod"),
+        ("export AWS_SECRET_ACCESS_KEY=abcd/1234+x", f"export {R}"),
+        ("OPENAI_API_KEY=abcd1234efgh", R),
+        ('{"password": "correct horse battery staple"}', f"{{{R}}}"),
+        ('"client_secret": "a8f3k2q9", "id": 7', f'{R}, "id": 7'),
+        ("dbPassword: 'hunter2'", R),
+        ("API Key: abcd1234", R),
+        ("**password:** hunter2", R),
+        ("https://h/?token=abcd1234fake", f"https://h/?{R}"),
+        ("config: DB_PASSWORD=hunter2", f"config: {R}"),
+        ("token: password: hunter2", f"token: {R}"),
+        ("DB_PASSWORD=${P:-hunter2}", R),
+        ('DB_PASSWORD="sk-abcdefgh1 two words"', R),
+        ("password: hunter", R),
+        ("password: hunter(2", R),
+        ('password="abc"def', R),
+        ("x-api-key: ab", R),
+        ("api_key: abcdefgh", R),
+        ('pwd = os.getenv("DB_PWD", "hunter2")', f'pwd = os.getenv("DB_PWD", {R})'),
+        ('pwd = process.env.DB_PWD || "hunter2"', f"pwd = process.env.DB_PWD || {R}"),
+        ('password: str = "hunter2"', f"password: str = {R}"),
+        ("password: config.x9!", R),
+        ('config["password"] = "hunter2"', f"config[{R}"),
+        ("STRIPE_KEY=sk_live_abc123456789", R),
+        ("JWT_SECRET=mysecretvalue", R),
+        ("client_secret: JzBEzTVgPHjwqazeRai", R),
+        ("password: |\n  hunter2", R),
+        ("| password | hunter2 | prod |", f"| {R} | prod |"),
+        ("| 密码 | abc12345 |", f"| {R} |"),
+        ("| password | hunter2", f"| {R}"),
+        ("Password (prod): hunter2", R),
+        ("密码（生产环境）：abc12345", R),
+        ("密码是：abc12345", R),
+        ("密码：abc12345。明天改", f"{R}。明天改"),
+        ("密码是abc12345", R),
+        ("密钥: k9x8-22aa", R),
+        ('"密码": "abc12345"', R),
+        (
+            "private_key: -----BEGIN PRIVATE KEY-----\nMIIfake\n-----END PRIVATE KEY-----",
+            f"private_key: {R}",
+        ),
+    ],
+)
+def test_key_value_secrets_are_redacted(text, expected):
+    """A key that names a secret takes its whole value with it."""
+    result = scrub(text)
+    assert result.scrubbed_text == expected
+    assert categories(result) == {"credential": 1}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "max_tokens=4096",
+        "token_count: 409600",
+        "Token: 100,000 per day",
+        "token: the basic unit of text",
+        "tokenization: see chapter 3",
+        "tokens = text.split()",
+        "secretary: Alice",
+        "compass: north12",
+        "next_page_token: null",
+        "password: required",
+        "api_key: str",
+        "password: <your password>",
+        "DB_PASSWORD=${DB_PASS}",
+        'password = os.getenv("DB")',
+        "token = self.token",
+        "password: ********",
+        f"password={R}",
+        "DB_PASSWORD:\nhunter2",
+        "password: ${{ secrets.DB_PASSWORD }}",
+        "API_KEY=\nDEBUG=true",
+        "API_KEY=your-api-key-here",
+        "password = hash_password(raw)",
+        'password = config.get("db", "password")',
+        "token = get_token(user_id)",
+        "token = params.token",
+        "token: getUserToken",
+        'token = data["access_token"]',
+        "tokenizer.pad_token = tokenizer.eos_token",
+        "Token: input/output",
+        "token: word-level or character-level",
+        "Secret: high-quality",
+        "token_expires_at: 2026-01-01",
+        "pass_rate = 0.95",
+        "first_pass = tokenize(text)",
+        "cost_per_token: $0.0002",
+        "PRIMARY_KEY=user_id_12",
+        "| password | username |",
+        "| Token | Description |",
+        "password (optional): leave blank",
+        "密码：bcrypt加密",
+        "密码：1Password",
+        "密钥：RSA-2048",
+        "私钥：~/.ssh/id_rsa",
+        "密码：至少8位",
+        "密码：6-20位",
+        "密码是什么？",
+        "密码为bcrypt存储",
+    ],
+)
+def test_key_like_words_and_placeholders_are_kept(text):
+    """Capture cannot be undone, so prose, code and placeholders must survive."""
+    assert scrub(text).scrubbed_text == text
