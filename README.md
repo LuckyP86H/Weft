@@ -1,6 +1,6 @@
 # Weft
 
-Weft is a privacy-first MCP server for your local Obsidian vault. You tell Claude what to capture or look up. Claude does the thinking, and Weft does the deterministic part: it scrubs secrets, emails and phone numbers out of every note it writes and every snippet it returns, files new notes in your inbox folder, searches the vault, and ranks existing notes as link candidates. Weft makes no network calls, holds no API keys, and never edits or deletes an existing note.
+Weft is a privacy-first MCP server for your local Obsidian vault. You tell Claude what to capture or look up. Claude does the thinking, and Weft does the deterministic part: it redacts many common secrets, emails and phone numbers from the notes it writes and the snippets it returns (best effort: see [Privacy limits](#privacy-limits)), files new notes in your inbox folder, searches the vault, and ranks existing notes as link candidates. Weft makes no network calls, holds no API keys, and never edits or deletes an existing note.
 
 The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (milestones 0-4 of WEFT.md):
 
@@ -22,6 +22,19 @@ What Weft won't do:
 - Call a model or any other network service. It holds no API keys.
 - Read `.obsidian/`, `.trash/`, `.git/` or other hidden folders.
 - Make judgment calls, such as which tags or links a note gets. That's the agent's job.
+
+## Privacy limits
+
+Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note means the rules ran, not that the note is clean. Known gaps today:
+
+- `.env` and JSON style keys (`DB_PASSWORD=...`, `"password": "..."`), passwords inside URLs, Chinese labels such as `密码：`, and many token formats (JWT, Google and Stripe keys) are not redacted.
+- Secrets, emails and phone numbers written directly against Chinese text are not redacted.
+- Search matches the raw note, so a redacted value can be probed; a snippet of a multi-line secret can show part of it.
+- A symlinked note that points outside the vault is read by search and link suggestions.
+- Some ordinary text is redacted by mistake (`password: required`, long numbers). Use `dry_run` to check a capture that matters.
+- The agent sees your text before Weft does.
+
+Until these are fixed (Phase 3.5 in the [roadmap](#roadmap)), don't use Weft on a vault or text that holds work secrets.
 
 ## Setup
 
@@ -63,7 +76,7 @@ The version is pinned because the screenshots below were taken with 0.17.2; newe
 claude mcp add --transport stdio --scope user weft -- /path/to/Weft/.venv/bin/weft serve
 ```
 
-Use the venv binary, not `uv run`: Claude Desktop may not have `uv` on its PATH, and the binary needs no install step at launch. Options such as `-e` must come **before** the server name; anything after `--` is passed to `weft serve`. The vault comes from `weft config set-vault`, so you don't need `-e`. To pin a vault in the client config instead, use `claude mcp add --transport stdio --scope user -e WEFT_VAULT=/path/to/vault weft -- /path/to/Weft/.venv/bin/weft serve`.
+Use the venv binary, not `uv run`: Claude Desktop may not have `uv` on its PATH, and the binary needs no install step at launch. Put the server name **before** options such as `-e` (`-e` takes several values and would swallow the name); anything after `--` is the command that runs. The vault comes from `weft config set-vault`, so you don't need `-e`. To pin a vault in the client config instead, use `claude mcp add --transport stdio --scope user weft -e WEFT_VAULT=/path/to/vault -- /path/to/Weft/.venv/bin/weft serve`.
 
 ### Use it from Claude Desktop
 
@@ -132,8 +145,9 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 
 ## Roadmap
 
-- **Now (v0.1.0):** milestones 0-4 and `weft://conventions`, as listed above.
-- **Phase 4:** a single read boundary, so every read is scrubbed and can skip folders; excluded folders; your own `redact_terms`; `weft_read_note`; then a week of real use (milestones 5 and 6).
+- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above.
+- **Phase 3.5, next:** make scrubbing and reads hold up (the gaps under [Privacy limits](#privacy-limits)), add a read-only `weft audit`, then dogfood on a personal-only vault.
+- **Phase 4:** a single read boundary, so every read is scrubbed and can skip folders; excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that. `weft_read_note` comes after the week.
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
 - **Later:** a benchmark before any cache, an evaluation of agent behavior, and a review prompt.
 

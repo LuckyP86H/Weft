@@ -254,8 +254,8 @@ Run locally: `uv run weft serve` (stdio JSON-RPC), or without uv:
 2. `weft_capture` (frontmatter + file writing + collision handling) (done)
 3. `weft_search` (done)
 4. `weft_suggest_links` (done)
-5. `claude mcp add` → dogfood for one week on real daily inputs (next, after
-   the phase 4 read boundary below)
+5. `claude mcp add` → dogfood for one week on real daily inputs (after
+   phase 3.5 below, on a vault with personal notes only)
 6. Per-vault settings (`redact_terms`; `inbox_dir` is done) + README polish
 
 Planning talks in phases. This is how they map to the milestones:
@@ -264,13 +264,16 @@ Planning talks in phases. This is how they map to the milestones:
 |---|---|---|
 | 1 | 0, the foundation | done |
 | 2 | 1-2, `weft_scrub` and `weft_capture` | done |
-| 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done (v0.1.0) |
-| 4 | a single read boundary, excluded folders, `redact_terms` (6), `weft_read_note`, then the dogfood week (5) | next |
-| 5 | shaped by the dogfood week: a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
+| 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done |
+| 3.5 | scrubbing and read fixes, strict input, `weft audit`; then the dogfood week (5) starts on a personal-only vault | next |
+| 4 | excluded folders and `redact_terms` (6), during the dogfood week; work notes only after both | later |
+| 5 | shaped by the dogfood week: `weft_read_note`, a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
 
-**Definition of done for v0.1:** you capture 10 real thoughts across a week,
-every one scrubbed and filed without you touching a file by hand, and
-`suggest_links` surfaces at least one connection you wouldn't have made.
+**Definition of done for v0.1:** at least 10 captures on 4 or more days, 3 or
+more of them in Chinese, all created by `weft_capture`; planted fake secrets and
+terms never show up in files Weft wrote or in tool results; search answers at
+least 2 real questions; and `suggest_links` surfaces at least one useful
+connection you wouldn't have made.
 
 ## 10. How to build with Claude Code
 
@@ -322,7 +325,7 @@ not a Resource or a Prompt. (Rule of thumb: tools *do* things, resources
 
    ![Calling weft_scrub in the MCP Inspector](docs/images/inspector-scrub.gif)
 2. **Claude Code:** run `claude mcp add --transport stdio --scope user weft -- /absolute/path/to/weft/.venv/bin/weft serve`
-   (options like `-e` go before the server name; the vault comes from `weft config set-vault`),
+   (put options like `-e` after the server name; the vault comes from `weft config set-vault`),
    then say: *"capture this thought: just realized deterministic tools beat
    clever prompts for filing"*. Open your inbox folder (`inbox/`, unless you
    ran `weft config set-inbox "<folder>"`) — your note is there, frontmatter
