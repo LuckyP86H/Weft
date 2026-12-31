@@ -32,7 +32,7 @@ Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note 
 - Full-width digits and brackets (`（010）`) are not recognised in phone numbers.
 - Search matches the raw note, so a redacted value can be probed; a snippet of a multi-line secret can show part of it.
 - A symlinked note that points outside the vault is read by search and link suggestions.
-- Some ordinary text is redacted by mistake (long numbers, `sk-learn-...`, some code or prose after words like `token:`). Use `dry_run` to check a capture that matters.
+- Some ordinary text is redacted by mistake (long numbers, `sk-learn-...`, some code or prose after words like `token:`, and most Chinese text of four or more characters after `密码：`, because it could be the password; clear notes such as `密码：请联系管理员` are kept). Use `dry_run` to check a capture that matters.
 - The agent sees your text before Weft does.
 
 Until these are fixed (Phase 3.5 in the [roadmap](#roadmap)), don't use Weft on a vault or text that holds work secrets.

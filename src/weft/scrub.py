@@ -118,6 +118,17 @@ _FALLBACK = re.compile(
 _TYPED_DEFAULT = re.compile(r"""\w+(?:\s*\|\s*\w+)?\s*=\s*("[^"\n]+"|'[^'\n]+')""")
 _PRICE_OR_DATE = re.compile(r"[\d,.]{1,9}[kKmM%]?|\$\d+\.\d+|\d{4}-\d\d-\d\d\S*")
 _LENGTH_RULE = re.compile(r"\d+(?:[-~]\d+)?\+?")
+# Chinese after a password label is redacted, since a password may be Chinese.
+# These openings are the exception: they talk about a password, they are not one.
+_CHINESE_NOTE = re.compile(
+    r"请(?:联系|咨询|问|找|向|参考|查看|妥善|定期|及时|尽快|勿|不要)"
+    r"|(?:不要|切勿|勿|别)(?:写|存|放在|记在|发给|告诉|分享|泄露|外传|共用|重复使用)"
+    r"|(?:和|与|跟|同).{1,10}(?:一样|相同|一致)$|同上"
+    r"|(?:详见|参见|见|保存在|存放在|存在|放在|记在).{1,20}(?:里|中|内|上|文档|条目|备注)"
+    r"|每隔?.{0,4}(?:天|周|月|年|季度)(?:更换|轮换|修改|重置|换)"
+    r"|(?:长度)?(?:至少|最少|必须|需要|应该)(?:要)?(?:包含|含有?|有|为|是|定期|大于|超过)"
+    r"|有效期(?:为|是)?\d|(?:已经?)?(?:忘记了|过期了|失效了|重置了|更换了)|(?:还?没有?|尚?未)设置"
+)
 _NEXT_ENV_LINE = re.compile(r"[A-Z_][A-Z0-9_]*=")
 
 
@@ -160,6 +171,14 @@ def _is_placeholder_or_code(value: str) -> bool:
         bare.rstrip(".)]}").casefold() in _PLACEHOLDERS
         or _PLACEHOLDER_SHAPE.fullmatch(bare) is not None
         or _CODE_SHAPE.match(bare) is not None
+    )
+
+
+def _is_chinese_note(value: str) -> bool:
+    """True for ``请联系管理员获取``, unless something in it could be the secret."""
+    return _CHINESE_NOTE.match(value) is not None and all(
+        re.fullmatch(r"\d{1,3}", part) or _PLACEHOLDER_SHAPE.fullmatch(part)
+        for part in re.findall(r"[!-~]+", value)
     )
 
 
@@ -305,7 +324,8 @@ def _secret_span(text: str, match: re.Match[str]) -> tuple[int, int] | None:
     if (kind == "password" or always) and expression:
         # A password or API key may be a plain word, so only " = name(...)" counts as code.
         expression = match["sep"] == "=" and spaced and re.search(r"[.(\[]", content)
-    if _is_placeholder_or_code(content) or expression:
+    note = not quoted and _is_chinese_note(content)
+    if _is_placeholder_or_code(content) or expression or note:
         return None if quoted else _fallback_span(text, start)
     if not always and (
         _is_prose_or_code(match, kind, content, text[end : end + 1])
