@@ -1,6 +1,6 @@
 # Weft
 
-Weft is a privacy-first MCP server for your local Obsidian vault. You tell Claude what to capture or look up. Claude does the thinking, and Weft does the deterministic part: it redacts many common secrets, emails and phone numbers from the notes it writes and the snippets it returns (best effort: see [Privacy limits](#privacy-limits)), files new notes in your inbox folder, searches the vault, and ranks existing notes as link candidates. Weft makes no network calls, holds no API keys, and never edits or deletes an existing note.
+Weft is a privacy-first MCP server for your local Obsidian vault. You tell Claude what to capture or look up. Claude does the thinking, and Weft does the deterministic part: it redacts many common secrets, emails, phone numbers and ID or card numbers from the notes it writes and the snippets it returns (best effort: see [Privacy limits](#privacy-limits)), files new notes in your inbox folder, searches the vault, and ranks existing notes as link candidates. Weft makes no network calls, holds no API keys, and never edits or deletes an existing note.
 
 The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (milestones 0-4 of WEFT.md):
 
@@ -27,12 +27,15 @@ What Weft won't do:
 
 Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note means the rules ran, not that the note is clean. Known gaps today:
 
-- Passwords inside URLs (`postgres://user:pw@host`) and many token formats (JWT, Google and Stripe keys) are not redacted unless they follow a key such as `token=`.
-- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, passwords in a sentence (`my password is ...`) or after a flag (`--password ...`), YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
-- Full-width digits and brackets (`（010）`) are not recognised in phone numbers.
+- Without a label, only formats Weft knows are recognised: logins in URLs, JWT, private keys, and tokens from OpenAI-style `sk-`, GitHub, GitLab, Slack, AWS, Google, Stripe, Hugging Face and npm. A bare password, a PIN, `curl -u user:pw`, a signed URL or another provider's token goes through.
+- A URL password with a raw `/` can leave a part behind (`user:p@ss/word@host`), or be missed when it starts with a few digits and a `/`.
+- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, plain-word passwords in a table, a list or a sentence (`my password is sunflower`; `sunflower7` is caught), a password under a label with no colon or heading mark, `passcode:` and `PIN:`, HTML tables and CSV, `--password ...`, YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
+- Phone numbers are recognised by structure. A 10-digit number after a word such as `order`, `booking`, `Meeting ID` or `订单` is kept, and so is `123 456 7890` with no word such as `phone` in front. Chinese ID and payment card numbers are redacted when their check digit is right; other ID, passport and account numbers are kept.
 - Search matches the raw note, so a redacted value can be probed; a snippet of a multi-line secret can show part of it.
 - A symlinked note that points outside the vault is read by search and link suggestions.
-- Some ordinary text is redacted by mistake (long numbers, `sk-learn-...`, some code or prose after words like `token:`, and most Chinese text of four or more characters after `密码：`, because it could be the password; clear notes such as `密码：请联系管理员` are kept). Use `dry_run` to check a capture that matters.
+- Some ordinary text is redacted by mistake (numbers shaped like a phone number, such as `call 1700000000`, some code or prose after words like `token:`, and most Chinese text of four or more characters after `密码：`, because it could be the password; clear notes such as `密码：请联系管理员` are kept). Run `weft_scrub` first on a text that matters: it shows the result and writes nothing.
+- Handles such as `@name@mastodon.social` and addresses ending in `.local`, `.lan` or `.internal` are not treated as email.
+- When something is redacted, the rest of the text stays as it was, except that Windows line endings become plain ones and zero-width characters are dropped.
 - The agent sees your text before Weft does.
 
 Until these are fixed (Phase 3.5 in the [roadmap](#roadmap)), don't use Weft on a vault or text that holds work secrets.
