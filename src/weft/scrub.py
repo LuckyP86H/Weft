@@ -178,22 +178,24 @@ def _looks_secret(kind: str, value: str, env_line: bool, quoted: bool) -> bool:
         # A password may itself be Chinese ("密码：我的中文口令123"); the key
         # already named it a password, so non-ASCII is not prose evidence here.
         return len(value) >= 4
-    if (
-        not value.isascii()
-        and not re.search(rf"[{_PUNCT}]", value)
-        and not _looks_generated(value)
-    ):
-        return False
+    # Chinese glued to a token must not hide it: judge the ASCII head alone too.
+    if not value.isascii():
+        head = re.match(r"[!-~]+", value)
+        if head and _looks_secret(kind, head.group(), env_line, quoted):
+            return True
+        if not re.search(rf"[{_PUNCT}]", value) and not _looks_generated(value):
+            return False
     core = value.rstrip(".,;:!?)]}")
     generated = _looks_generated(core)
     if kind == "key":
         return len(core) >= 8 and generated and re.search(r"[A-Za-z]", core) is not None
-    if len(core) < 6 or _PRICE_OR_DATE.fullmatch(core):
-        return False
-    if generated or (env_line and len(core) >= 8):
-        return True
     # No digit: quoted text needs a symbol, bare text one that prose lacks.
-    return re.search(r"[^A-Za-z' ]" if quoted else r"[^A-Za-z'/_.-]", core) is not None
+    symbol = r"[^A-Za-z' ]" if quoted else r"[^A-Za-z'/_.-]"
+    return (
+        len(core) >= 6
+        and not _PRICE_OR_DATE.fullmatch(core)
+        and (generated or (env_line and len(core) >= 8) or re.search(symbol, core) is not None)
+    )
 
 
 def _next_secret_key(text: str, pos: int) -> int:

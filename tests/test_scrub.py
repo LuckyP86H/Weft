@@ -268,6 +268,7 @@ R = "[REDACTED:credential]"
         ("DB_PASSWORD='我的中文口令123'", R),
         ("DB_PASSWORD=hunter中文123", R),
         ("密钥：我的中文密钥123", R),
+        ("用client_secret:DsdwQVk*z登录", f"用{R}"),
         ("| 密码 | 我的中文口令123 |", f"| {R} |"),
         # Plural and neighbouring key names hold secrets too.
         ("passwords: hunter2secret", R),
