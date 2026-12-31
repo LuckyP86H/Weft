@@ -71,7 +71,8 @@ _ALWAYS = re.compile(r"(?i)(?:^|[.-])(?:password|api[_-]?key)$")
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 _PASSWORD_WORDS = ("password", "passwd", "passphrase")
 _TOKEN_WORDS = {
-    "secret", "token", "apikey", "secretkey", "privatekey", "accesskey", "accesstoken", "authtoken",
+    "secret", "secrets", "token", "apikey", "secretkey", "privatekey", "accesskey", "accesstoken",
+    "authtoken", "credential", "credentials", "authorization",
 }  # fmt: skip
 _KEY_QUALIFIERS = {
     "api", "access", "secret", "private", "auth", "encryption", "signing", "account", "master",
@@ -125,21 +126,29 @@ def _key_kind(key: str) -> str | None:
     words = [w.lower() for w in _WORDS.findall(key)]
     while words and words[-1].isdigit():
         words.pop()
-    if words and (words[-1] in _METADATA_WORDS or "per" in words):
+    # "passwords:" holds passwords too; "tokens:" stays kept on purpose, since
+    # it so often counts LLM tokens rather than holding one.
+    singular = [w[:-1] if w.endswith("s") else w for w in words]
+    if words and ({words[-1], singular[-1]} & _METADATA_WORDS or "per" in words):
         return None
     if (
         re.fullmatch(_LABELS_PASSWORD, key)
-        or any(w.endswith(_PASSWORD_WORDS) or w == "pwd" for w in words)
+        or any(w.endswith(_PASSWORD_WORDS) or w == "pwd" for w in singular)
         or (words[-1:] == ["pass"] and _ACCOUNT_WORDS.intersection(words))
     ):
         return "password"
     if (
         re.fullmatch(_LABELS_TOKEN, key)
         or _TOKEN_WORDS.intersection(words)
-        or any(a in _KEY_QUALIFIERS and b == "key" for a, b in zip(words, words[1:]))
+        or any(a in _KEY_QUALIFIERS and b in ("key", "keys") for a, b in zip(words, words[1:]))
     ):
         return "token"
-    if len(words) > 1 and words[-1] == "key" and key.isupper() and words[-2] not in _OTHER_KEYS:
+    if (
+        len(words) > 1
+        and words[-1] in ("key", "keys")
+        and key.isupper()
+        and words[-2] not in _OTHER_KEYS
+    ):
         return "key"  # STRIPE_KEY
     return None
 
@@ -165,10 +174,16 @@ def _looks_generated(value: str) -> bool:
 
 def _looks_secret(kind: str, value: str, env_line: bool, quoted: bool) -> bool:
     """Decide by shape, so prose and code after a key-like word are kept."""
-    if not value.isascii() and not re.search(rf"[{_PUNCT}]", value):
-        return False
     if kind == "password":
+        # A password may itself be Chinese ("密码：我的中文口令123"); the key
+        # already named it a password, so non-ASCII is not prose evidence here.
         return len(value) >= 4
+    if (
+        not value.isascii()
+        and not re.search(rf"[{_PUNCT}]", value)
+        and not _looks_generated(value)
+    ):
+        return False
     core = value.rstrip(".,;:!?)]}")
     generated = _looks_generated(core)
     if kind == "key":
@@ -195,13 +210,31 @@ def _next_secret_key(text: str, pos: int) -> int:
     return len(text)
 
 
-def _read_value(text: str, start: int, stop: int, always: bool) -> tuple[str, int, bool] | None:
+def _read_value(
+    text: str, start: int, stop: int, always: bool, kind: str
+) -> tuple[str, int, bool] | None:
     """Read the value at ``start``: content without quotes, its end, and if it was quoted."""
     if quoted := _QUOTED.match(text, start):
         if glued := _GLUED.match(text, quoted.end()):
             return text[start : glued.end()], glued.end(), False
         return next(g for g in quoted.groups() if g is not None), quoted.end(), True
-    bare = (_BARE_ANY if always else _BARE_ASCII).match(text, start, stop)
+    if always:
+        bare = _BARE_ANY.match(text, start, stop)
+        return (bare.group(), bare.end(), False) if bare else None
+    bare = _BARE_ASCII.match(text, start, stop)
+    if kind in ("password", "token"):
+        # The value may be, or end in, Chinese ("密码：我的中文口令123",
+        # "DB_PASSWORD=hunter中文123"): _BARE_ASCII alone reads none of the
+        # first and only half of the second. _BARE_ANY still stops at Chinese
+        # punctuation, so the rest of the sentence survives. An ASCII head
+        # that is a placeholder keeps its Chinese tail ("密码：bcrypt加密").
+        if bare is None or (
+            bare.end() < stop
+            and not text[bare.end()].isascii()
+            and text[bare.end()] not in _PUNCT
+            and not _is_placeholder_or_code(bare.group())
+        ):
+            bare = _BARE_ANY.match(text, start, stop) or bare
     return (bare.group(), bare.end(), False) if bare else None
 
 
@@ -225,6 +258,8 @@ def _is_prose_or_code(match: re.Match[str], kind: str, content: str, after: str)
     """Rules, sentences and expressions that only look like ``key: secret``."""
     if _LENGTH_RULE.fullmatch(content) and (after in tuple("位个個字") or "-" in content[1:4]):
         return True  # "密码：6-20位"
+    if re.fullmatch(r"(?:至少|最少|不少于|不超过)?\d+(?:[-~]\d+)?[位个個字](?:以上|以下)?", content):
+        return True  # "密码：至少8位"
     if match["sep"] in "是为為|" or match["note"]:
         # "密码是bcrypt", "| password | username |", "password (optional): leave blank"
         if match["sep"] in "是为為" and kind != "password":
@@ -256,7 +291,7 @@ def _secret_span(text: str, match: re.Match[str]) -> tuple[int, int] | None:
     if match["sep"] == "|":
         cell_end = text.find("|", start, stop)
         stop = stop if cell_end < 0 else cell_end
-    value = _read_value(text, start, stop, always)
+    value = _read_value(text, start, stop, always, kind)
     if value is None:
         return None
     content, end, quoted = value

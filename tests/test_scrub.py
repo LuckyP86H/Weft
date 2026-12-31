@@ -259,6 +259,22 @@ R = "[REDACTED:credential]"
         ("密码是abc12345", R),
         ("密钥: k9x8-22aa", R),
         ('"密码": "abc12345"', R),
+        # A password may itself be Chinese, bare or quoted.
+        ("密码：我的中文口令123", R),
+        ("密码：我的中文口令123。明天改", f"{R}。明天改"),
+        ('密码："我的中文口令123"', R),
+        ('"密码": "我的中文口令123"', R),
+        ("DB_PASSWORD=我的中文口令123", R),
+        ("DB_PASSWORD='我的中文口令123'", R),
+        ("DB_PASSWORD=hunter中文123", R),
+        ("密钥：我的中文密钥123", R),
+        ("| 密码 | 我的中文口令123 |", f"| {R} |"),
+        # Plural and neighbouring key names hold secrets too.
+        ("passwords: hunter2secret", R),
+        ("api_keys: abc123secret99", R),
+        ("credentials: abc123secret99", R),
+        ("secrets: abc123secret99", R),
+        ("authorization: abc123secret99", R),
         (
             "private_key: -----BEGIN PRIVATE KEY-----\nMIIfake\n-----END PRIVATE KEY-----",
             f"private_key: {R}",
@@ -322,6 +338,11 @@ def test_key_value_secrets_are_redacted(text, expected):
         "密码：6-20位",
         "密码是什么？",
         "密码为bcrypt存储",
+        "密码：至少8位以上",
+        "token_counts: 409600",
+        "password_rules: rotate monthly",
+        "tokens: abc123secret99",
+        "authorization: required",
     ],
 )
 def test_key_like_words_and_placeholders_are_kept(text):

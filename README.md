@@ -28,7 +28,7 @@ What Weft won't do:
 Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note means the rules ran, not that the note is clean. Known gaps today:
 
 - Passwords inside URLs (`postgres://user:pw@host`) and many token formats (JWT, Google and Stripe keys) are not redacted unless they follow a key such as `token=`.
-- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`), passwords under 4 characters after keys like `DB_PASSWORD`, passwords in a sentence (`my password is ...`) or after a flag (`--password ...`), and YAML `name:`/`value:` pairs on two lines.
+- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, passwords in a sentence (`my password is ...`) or after a flag (`--password ...`), YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
 - Full-width digits and brackets (`（010）`) are not recognised in phone numbers.
 - Search matches the raw note, so a redacted value can be probed; a snippet of a multi-line secret can show part of it.
 - A symlinked note that points outside the vault is read by search and link suggestions.
@@ -148,7 +148,7 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 
 - **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above.
 - **Phase 3.5, next:** make scrubbing and reads hold up (the gaps under [Privacy limits](#privacy-limits)), add a read-only `weft audit`, then dogfood on a personal-only vault.
-- **Phase 4:** a single read boundary, so every read is scrubbed and can skip folders; excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that. `weft_read_note` comes after the week.
+- **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that. The read fixes are in Phase 3.5, and `weft_read_note` comes after the week (Phase 5).
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
 - **Later:** a benchmark before any cache, an evaluation of agent behavior, and a review prompt.
 
