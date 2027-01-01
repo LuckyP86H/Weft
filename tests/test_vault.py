@@ -1,5 +1,8 @@
 """The vault boundary: notes are found, escapes are refused."""
 
+import errno
+import io
+
 import pytest
 
 from weft.vault import PathEscapeError, Vault, VaultError
@@ -157,6 +160,29 @@ def test_resolve_rejects_symlink_escape(vault_dir, tmp_path):
         Vault(vault_dir).resolve("link/secret.md")
 
 
+def test_create_unique_leaves_nothing_behind_when_it_fails(vault_dir, monkeypatch):
+    """Text that cannot be encoded, or a disk that fills up, leaves no broken note."""
+    vault = Vault(vault_dir)
+    with pytest.raises(UnicodeEncodeError):
+        vault.create_unique("new", "n.md", "cut-off emoji \ud83d")
+    assert not (vault_dir / "new").exists()
+
+    class FullDisk(io.TextIOWrapper):
+        """A file that takes some of the text and then fails."""
+
+        def write(self, text):
+            super().write(text[:3])
+            self.flush()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(
+        type(vault_dir), "open", lambda path, mode, encoding: FullDisk(io.FileIO(path, mode))
+    )
+    with pytest.raises(OSError, match="No space left"):
+        vault.create_unique("new", "n.md", "some text")
+    assert not list((vault_dir / "new").iterdir())
+
+
 def test_inbox_linked_into_a_hidden_folder_is_refused(vault_dir):
     """A capture there would be invisible to search and to Obsidian."""
     try:
@@ -169,3 +195,13 @@ def test_inbox_linked_into_a_hidden_folder_is_refused(vault_dir):
         with pytest.raises(PathEscapeError):
             write()
     assert not (vault_dir / ".obsidian" / "a.md").exists()
+
+
+def test_peek_unique_fails_where_a_write_would(vault_dir):
+    """A dry run must not promise a note in a folder blocked by a file."""
+    (vault_dir / "blocked").write_text("a file, not a folder")
+    vault = Vault(vault_dir)
+    with pytest.raises(VaultError, match="blocked by a file"):
+        vault.peek_unique("blocked/inbox", "n.md")
+    with pytest.raises(VaultError, match="blocked by a file"):
+        vault.peek_unique("blocked", "n.md")

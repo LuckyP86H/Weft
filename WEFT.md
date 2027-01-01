@@ -104,7 +104,7 @@ in a later layer, or in the agent's judgment).
      `weft config set-inbox "<folder>"` points it at the vault's own inbox.
   4. Never overwrites: on collision, append `-2`, `-3`.
   5. `hub` must name an existing note, and one whose name the scrubber would
-     change is refused.
+     change is refused. Text with a broken character (half an emoji) is refused.
 - **Note:** the agent supplies `source_type` and `title_hint` from its
   understanding of your message — the server just files deterministically.
 
@@ -118,7 +118,7 @@ in a later layer, or in the agent's judgment).
   queries hit.
 
 ### `weft_suggest_links`
-- **In:** `{ note_path: string }` or `{ text: string }`
+- **In:** `{ note_path: string }` (`.md` optional) or `{ text: string }`
 - **Out:** `[{ candidate: "[[Note Title]]", score, matched_terms: [...] }]`
 - **Behavior:** scrub both sides, then tokenize (stopword-filtered, CJK as
   two-character terms), so `matched_terms` never carries a piece of a secret;
@@ -135,6 +135,10 @@ in a later layer, or in the agent's judgment).
   proof-of-wiring tool, and the first call to make when something looks wrong.
 
 ### Every tool
+- **Unknown arguments are refused.** The SDK drops them by default, so a typo
+  such as `dryrun: true` would have written a real note.
+- **Errors name the argument, not its value,** and values stay out of the log.
+  The one exception is a `note_path` that isn't found, which comes back scrubbed.
 - **Reads go through `reading.py`:** visible notes inside the vault only, whole
   file, scrubbed.
 
@@ -168,6 +172,8 @@ at startup, first hit wins:
    `weft config set-vault <path>`; `WEFT_CONFIG` overrides its location)
 
 No hit → the server refuses to start and says how to fix it. It never guesses.
+It also refuses when `WEFT_CONFIG` names a missing file, the file has an unknown
+key, or the inbox is hidden, since each would silently ignore a setting.
 `weft config detect` lists vaults from Obsidian's own registry, which is how
 you re-point Weft after moving to a new machine.
 

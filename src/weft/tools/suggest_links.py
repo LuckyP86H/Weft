@@ -13,6 +13,7 @@ from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from weft.links import DEFAULT_LIMIT, suggest_links
@@ -24,11 +25,14 @@ MAX_LIMIT = 50
 def register(mcp: MCPServer, vault: Vault) -> None:
     """Register the ``weft_suggest_links`` tool on ``mcp``."""
 
-    @mcp.tool(name="weft_suggest_links")
+    @mcp.tool(name="weft_suggest_links", annotations=ToolAnnotations(readOnlyHint=True))
     def weft_suggest_links(
         note_path: Annotated[
             str | None,
-            Field(min_length=1, description="Vault-relative path of an existing note."),
+            Field(
+                min_length=1,
+                description="Vault-relative path of an existing note; .md is optional.",
+            ),
         ] = None,
         text: Annotated[
             str | None, Field(min_length=1, description="Draft text not yet saved.")
@@ -47,6 +51,9 @@ def register(mcp: MCPServer, vault: Vault) -> None:
         words, most telling first. Notes the input already links to are left
         out. Nothing is written; you decide which links to insert.
         """
+        # Agents often name a note the way Obsidian shows it, without .md.
+        if note_path and not note_path.endswith(".md"):
+            note_path += ".md"
         try:
             suggestions = suggest_links(vault, note_path=note_path, text=text, limit=limit)
         except (ValueError, VaultError) as exc:

@@ -7,6 +7,8 @@ nothing about MCP, scrubbing or note formats.
 
 from __future__ import annotations
 
+import contextlib
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +104,15 @@ class Vault:
         A preview only: another writer may take the name before a real write.
         """
         target_dir = self._target_dir(directory)
+        # A preview must fail where the real write would: if the inbox, or a
+        # folder above it, is a file, no note can be created there.
+        for ancestor in (target_dir, *target_dir.parents):
+            if ancestor.exists():
+                if not ancestor.is_dir():
+                    raise VaultError("The inbox folder is blocked by a file")
+                break
+            if ancestor == self.root:
+                break
         for name in self._candidate_names(filename):
             if not (target_dir / name).exists():
                 return target_dir / name
@@ -112,16 +123,29 @@ class Vault:
 
         On a name collision, ``-2``, ``-3``, ... is appended to the stem.
         Creation uses exclusive mode, so two writers cannot pick the same name.
+        A failed write leaves no empty or partial note behind.
         """
+        content.encode("utf-8")  # raises before anything touches the disk
         target_dir = self._target_dir(directory)
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in self._candidate_names(filename):
             path = target_dir / name
             try:
-                with path.open("x", encoding="utf-8") as handle:
-                    handle.write(content)
+                handle = path.open("x", encoding="utf-8")
             except FileExistsError:
                 continue
+            try:
+                with handle:
+                    handle.write(content)
+                    handle.flush()
+                    # On disk before the capture is reported as done, so a
+                    # crash cannot leave a name that search then finds empty.
+                    os.fsync(handle.fileno())
+            except BaseException:
+                # Safe to delete: exclusive mode means this call created it.
+                with contextlib.suppress(OSError):
+                    path.unlink()
+                raise
             return path
         raise VaultError(f"Could not find a free name for {filename}")
 

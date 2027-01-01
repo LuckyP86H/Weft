@@ -59,7 +59,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _serve(cli_vault: str | None) -> int:
-    config_path = user_config_path()
+    config_path = user_config_path(must_exist=True)
     resolved = resolve_vault(cli_vault, os.environ, config_path)
     inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
     print(
@@ -79,8 +79,9 @@ def _config(args: argparse.Namespace) -> int:
         stored = save_inbox_dir(user_config_path(), args.folder)
         print(f"Saved inbox folder: {stored}/")
     elif args.config_command == "show":
-        resolved = resolve_vault(None, os.environ, user_config_path())
-        inbox_dir = read_inbox_dir(user_config_path()) or INBOX_DIR
+        config_path = user_config_path(must_exist=True)
+        resolved = resolve_vault(None, os.environ, config_path)
+        inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
         print(f"{resolved.path}\n  from {resolved.source}\n  captures go to {inbox_dir}/")
     elif args.config_command == "detect":
         vaults = detect_vaults(obsidian_registry_path())

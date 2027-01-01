@@ -63,6 +63,8 @@ Weft has no built-in vault path. At startup it takes the first of:
 
 If none is set it refuses to start and tells you how to fix it. On a new laptop, just run `weft config detect` and `set-vault` again.
 
+Weft also refuses to start when `WEFT_CONFIG` names a file that isn't there, when the config file has a key it doesn't know or a setting of the wrong type, when `WEFT_CONFIG` or `WEFT_VAULT` is set but empty, or when the inbox is a hidden folder. Each of these would otherwise be ignored without a word.
+
 Search and link suggestions scrub each note they use on every call. A search for a word that is in 500 notes takes about 2 seconds; a rare word is near instant.
 
 ### Try it in the MCP Inspector

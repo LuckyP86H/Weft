@@ -18,7 +18,7 @@ from pydantic import Field
 
 from weft.capture import INBOX_DIR, NoteMeta, capture
 from weft.types import SourceType
-from weft.vault import Vault
+from weft.vault import Vault, VaultError
 
 
 def _summarize(note_path: str, redactions: list[dict[str, Any]], dry_run: bool) -> str:
@@ -44,10 +44,15 @@ def register(mcp: MCPServer, vault: Vault, inbox_dir: str = INBOX_DIR) -> None:
     )
     # The parameters are the agent-facing schema, so they stay flat.
     def weft_capture(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        text: str,
-        source_type: SourceType,
-        source: str | None = None,
-        title_hint: str | None = None,
+        text: Annotated[str, Field(description="The note's body.")],
+        source_type: Annotated[SourceType, Field(description="What kind of thing this is.")],
+        source: Annotated[
+            str | None, Field(description="Where it came from: a URL, book or person.")
+        ] = None,
+        title_hint: Annotated[
+            str | None,
+            Field(description="Title, also used in the filename. Default: the first line."),
+        ] = None,
         note_type: Annotated[
             str | None, Field(description="The vault's note type, written as `type`.")
         ] = None,
@@ -63,7 +68,9 @@ def register(mcp: MCPServer, vault: Vault, inbox_dir: str = INBOX_DIR) -> None:
         tags: Annotated[
             list[str] | None, Field(description="Obsidian tags, without spaces.")
         ] = None,
-        dry_run: bool = False,
+        dry_run: Annotated[
+            bool, Field(description="Preview the filename and redactions; write nothing.")
+        ] = False,
     ) -> CallToolResult:
         """Scrub ``text`` and file it as a new note in the vault's inbox.
 
@@ -74,13 +81,8 @@ def register(mcp: MCPServer, vault: Vault, inbox_dir: str = INBOX_DIR) -> None:
 
         If the vault documents its conventions (for example an AGENTS.md at
         its root), fill ``note_type``, ``summary``, ``domain``, ``hub`` and
-        ``tags`` to match
-        them, so the note fits in with the rest of the vault. ``note_type``
-        is written as ``type``. ``hub`` must be an existing note. All of them
-        are optional and scrubbed too.
-
-        Set ``dry_run`` to preview the filename and redaction report without
-        writing anything.
+        ``tags`` to match them, so the note fits in with the rest of the
+        vault. All of them are optional and scrubbed too.
         """
         try:
             result = capture(
@@ -100,10 +102,14 @@ def register(mcp: MCPServer, vault: Vault, inbox_dir: str = INBOX_DIR) -> None:
                 ),
                 dry_run=dry_run,
             )
-        except ValueError as exc:
+        except (ValueError, VaultError) as exc:
             # A ToolError carries its message to the agent; any other
             # exception is reported only as "Error executing tool".
             raise ToolError(str(exc)) from exc
+        except OSError as exc:
+            # A full disk or a read-only folder: say so, without the path.
+            reason = exc.strerror or type(exc).__name__
+            raise ToolError(f"could not write the note: {reason}") from exc
         structured: dict[str, Any] = {
             "note_path": result.note_path,
             "redactions": [asdict(r) for r in result.redactions],
