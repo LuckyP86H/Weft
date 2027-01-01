@@ -1,0 +1,27 @@
+# Keep the lockfile from going stale between manual upgrades like this one.
+# Minor and patch releases arrive as one grouped pull request; a major release
+# gets its own, so it can be read (and refused) on its own. Nothing merges
+# itself: every update still goes through CI and review.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
