@@ -28,6 +28,7 @@ async def test_lists_registered_tools(mcp_client):
     assert sorted(t.name for t in tools.tools) == [
         "weft_capture",
         "weft_read_note",
+        "weft_recent",
         "weft_scrub",
         "weft_search",
         "weft_suggest_links",
@@ -47,7 +48,8 @@ async def test_capture_tool_declares_write_annotations(mcp_client):
 
 
 @pytest.mark.parametrize(
-    "name", ["weft_read_note", "weft_scrub", "weft_search", "weft_suggest_links"]
+    "name",
+    ["weft_read_note", "weft_recent", "weft_scrub", "weft_search", "weft_suggest_links"],
 )
 async def test_reading_tools_are_annotated_read_only(mcp_client, name):
     """Tools that only read say so, so a client need not ask before each call."""

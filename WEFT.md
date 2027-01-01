@@ -131,6 +131,15 @@ in a later layer, or in the agent's judgment).
   agent answers from two lines, or reads the file through another tool that
   scrubs nothing.
 
+### `weft_recent`
+- **In:** `{ days?: number, limit?: number }` (defaults 7 and 20)
+- **Out:** `[{ path, title, date, dated_by, source_type }]`, newest first
+- **Behavior:** a note's date is the `created` field in its frontmatter, or the
+  file's last change when it has none (`dated_by` says which). Files that
+  haven't changed in the period are not read.
+- **Why:** search needs a word to look for; "what did I capture this week?" has
+  none. It is also what a weekly review starts from.
+
 ### `weft_suggest_links`
 - **In:** `{ note_path: string }` (path, name or `[[link]]`) or `{ text: string }`
 - **Out:** `[{ candidate: "[[Note Title]]", score, matched_terms: [...] }]`
@@ -264,6 +273,7 @@ weft/
     scrub_numbers.py      #   phone, ID card and payment card numbers
     capture.py            # (milestone 2) frontmatter + filename generation + inbox write
     search.py             # (milestone 3) term-frequency search, pure functions
+    recent.py             # notes by date, and how many of them Weft captured
     links.py              # (milestone 4) token-overlap link suggestions, pure functions
     audit.py              # which existing notes hold something secret-looking, for the owner
   tests/                  # one file per layer; test_cli_stdio.py runs the real server

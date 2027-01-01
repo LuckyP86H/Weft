@@ -15,6 +15,7 @@ from weft.tools import (
     capture,
     conventions,
     read_note,
+    recent,
     scrub,
     search,
     suggest_links,
@@ -29,6 +30,7 @@ def register_all(mcp: MCPServer, vault: Vault, *, inbox_dir: str = INBOX_DIR) ->
     scrub.register(mcp, vault)
     search.register(mcp, vault)
     read_note.register(mcp, vault)
+    recent.register(mcp, vault)
     suggest_links.register(mcp, vault)
     capture.register(mcp, vault, inbox_dir)
     conventions.register(mcp, vault)

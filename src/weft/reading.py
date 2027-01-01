@@ -186,15 +186,27 @@ def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
     return text
 
 
-def read_notes(vault: Vault, containing: Sequence[str] = ()) -> Iterator[tuple[Path, str]]:
+def _unchanged_since(path: Path, moment: float) -> bool:
+    try:
+        return path.stat().st_mtime < moment
+    except OSError:
+        return False  # let the read say what is wrong with it
+
+
+def read_notes(
+    vault: Vault, containing: Sequence[str] = (), *, changed_since: float | None = None
+) -> Iterator[tuple[Path, str]]:
     """Yield every shareable, readable note with its scrubbed text.
 
     With ``containing``, notes that have none of those terms, neither in the
-    text nor in the file name, may be left out.
+    text nor in the file name, may be left out. With ``changed_since`` (seconds
+    since 1970), files last changed before then are.
     """
     paths = list(shareable_notes(vault))
     _CACHE.keep_only(vault.root, set(paths))
     for path in paths:
+        if changed_since is not None and _unchanged_since(path, changed_since):
+            continue
         named = any(term in name_key(path.stem) for term in containing)
         text = _read_scrubbed(path, () if named else containing)
         if text is not None:

@@ -9,6 +9,7 @@ The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (mile
 - `weft_capture`: scrub text and file it as a new note in your inbox folder (never overwrites; `dry_run` previews)
 - `weft_search`: search of note text and file names, ranked by term frequency, with scrubbed snippets
 - `weft_read_note`: one whole note, scrubbed, by path, name or `[[link]]`; a long note comes in pages
+- `weft_recent`: the newest notes, by the date in their frontmatter, for "what did I capture this week?"
 - `weft_suggest_links`: rank existing notes as `[[wikilink]]` candidates by the rare words they share; the agent decides what to link
 - `weft://conventions` (a resource): your vault's `AGENTS.md`, when it has one
 
@@ -180,4 +181,4 @@ uv run pylint $(git ls-files '*.py')
 
 CI runs both. [AGENTS.md](AGENTS.md) has the rules for coding agents working on this repo.
 
-Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `cache` keeps that scrubbed text in memory, `scrub`/`capture`/`search`/`links`/`audit` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.
+Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `cache` keeps that scrubbed text in memory, `scrub`/`capture`/`search`/`recent`/`links`/`audit` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.

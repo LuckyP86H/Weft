@@ -57,6 +57,12 @@ def _planted(tmp_path):
     for folder in (".obsidian", ".trash", "inbox"):
         (root / folder).mkdir(parents=True)
     (root / "all.md").write_text(_text(), encoding="utf-8")
+    fields = "\n".join(
+        f"title: {shape.format(secret)}"
+        for shape, secret in CANARIES.values()
+        if "\n" not in shape  # a field is one line
+    )
+    (root / "fields.md").write_text(f"---\n{fields}\n---\nzebra", encoding="utf-8")
     (root / "AGENTS.md").write_text("# Rules\n" + _text(), encoding="utf-8")
     (root / ".trash" / "gone.md").write_text("zebra hidden-canary", encoding="utf-8")
     (root / f"zebra {SECRETS[3]}.md").write_text("zebra topic", encoding="utf-8")
@@ -76,6 +82,7 @@ def _calls():
     everything = _text()
     yield "weft_vault_info", {}
     yield "weft_scrub", {"text": everything}
+    yield "weft_recent", {"days": 365, "limit": 100}
     for query in ("zebra", "canary", "zebra password secret topic", *SECRETS):
         yield "weft_search", {"query": query, "limit": 50}
         for size in (4, 8):
@@ -105,6 +112,7 @@ def _calls():
         yield "weft_capture", {"text": "x", "source_type": "work", "hub": secret}
         yield "weft_capture", {"text": text, "source_type": secret}
         yield "weft_capture", {"text": text, "source_type": "work", "dryrun": secret}
+    yield "weft_recent", {"limit": 100}  # again, with the captures in the list
 
 
 def _converse(root, messages):
