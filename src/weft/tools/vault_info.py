@@ -28,12 +28,14 @@ def register(mcp: MCPServer, vault: Vault) -> None:
         Returns the vault's absolute path, whether it looks like an Obsidian
         vault (has a .obsidian folder), how many markdown notes it holds, how
         many of those are withheld from every result because their path looks
-        like it contains a secret, an email address or a phone number, and
+        like it contains a secret, an email address, a phone number or one of
+        the user's own terms, how many folders or notes the user excluded, and
         its conventions file (AGENTS.md) if it has one, readable as the
         weft://conventions resource.
         """
         total, withheld = note_counts(vault)
         info = asdict(vault.info(note_count=total))
-        info["root"] = scrub(info["root"]).scrubbed_text
+        info["root"] = scrub(info["root"], vault.redact_terms).scrubbed_text
         info["notes_withheld"] = withheld
+        info["paths_excluded"] = len(vault.excluded)
         return info

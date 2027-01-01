@@ -9,7 +9,7 @@ import pytest
 from weft import doctor
 from weft.capture import capture
 from weft.cli import main
-from weft.config import save_inbox_dir, save_vault_path
+from weft.config import add_excluded, add_redact_terms, save_inbox_dir, save_vault_path
 from weft.vault import Vault
 
 
@@ -114,3 +114,32 @@ def test_exit_code_and_output(config, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "PROBLEM  No vault configured" in out
     assert "claude mcp add" not in out
+
+
+def test_privacy_settings_are_checked(config, vault_dir):
+    """Terms are counted, never shown; a path that is not there is likely a typo."""
+    add_redact_terms(config, ["Falcon"])
+    add_excluded(config, ["notes", "Secruity"])
+    (vault_dir / "falcon plan.md").write_text("x")
+    checks = _run(config)
+    assert ("ok", "Your own redact_terms: 1") in checks
+    assert ("ok", "Left out: notes, Secruity") in checks
+    warnings = [text for status, text in checks if status == "warning"]
+    assert "Secruity" in warnings[0]
+    assert "1 of them left out" in warnings[1]
+    assert not any("alcon" in text for _, text in checks)
+
+
+@pytest.mark.parametrize("command", ["doctor", "serve"])
+@pytest.mark.parametrize(("setting", "value"), [("term", "falcon"), ("excluded", "falcon notes")])
+def test_an_inbox_the_agent_may_not_see_is_refused(
+    config, monkeypatch, capsys, command, setting, value
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    """Captures there would give the term away, or be lost to search."""
+    monkeypatch.delenv("WEFT_VAULT", raising=False)
+    monkeypatch.setenv("WEFT_CONFIG", str(config))
+    save_inbox_dir(config, "Falcon notes/in")
+    (add_redact_terms if setting == "term" else add_excluded)(config, [value])
+    assert main([command]) == 1
+    printed = capsys.readouterr()
+    assert "Falcon notes/in/: " in printed.out + printed.err

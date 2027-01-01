@@ -4,6 +4,7 @@ This is the same path Claude Code / Claude Desktop use, so it proves the
 vault location is picked up from each configuration channel.
 """
 
+import io
 import json
 import os
 import subprocess
@@ -197,3 +198,25 @@ def test_raw_session_keeps_stdout_clean_and_values_off_stderr(vault_dir):
     assert "serving vault" in stderr
     assert SECRET not in stderr
     assert len(list((vault_dir / "inbox").iterdir())) == 2  # a.md and the one real capture
+
+
+def test_config_terms_and_exclusions(vault_dir, tmp_path, monkeypatch, capsys):
+    """Set from the command line; show counts the terms and prints them only when asked."""
+    monkeypatch.setenv("WEFT_CONFIG", str(tmp_path / "cfg.json"))
+    monkeypatch.delenv("WEFT_VAULT", raising=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO("Project Falcon\n\n星火计划\n"))
+    assert main(["config", "set-vault", str(vault_dir)]) == 0
+    assert main(["config", "add-term"]) == 0
+    assert main(["config", "add-term", "Acme", "Globex"]) == 0
+    assert main(["config", "remove-term", "globex"]) == 0
+    assert main(["config", "exclude", "notes", "top.md"]) == 0
+    assert main(["config", "include", "top.md"]) == 0
+    assert main(["config", "show"]) == 0
+    out = capsys.readouterr().out
+    assert "left out: notes\n" in out
+    assert "redact_terms: 3" in out
+    assert "Falcon" not in out
+    assert main(["config", "show", "--terms"]) == 0
+    assert "Project Falcon\n    星火计划\n    Acme" in capsys.readouterr().out
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
+    assert main(["config", "add-term"]) == 1

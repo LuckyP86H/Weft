@@ -73,6 +73,20 @@ def test_only_reading_py_reads_vault_files():
     assert readers <= {"reading.py", "config.py", "discovery.py"}
 
 
+def test_every_scrub_call_says_which_terms():
+    """A call without the owner's terms would let those words out without a word."""
+    package = Path(weft.__file__).parent
+    calls = [
+        (path.name, node.lineno, len(node.args))
+        for path in package.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "") in ("scrub", "scrub_path")
+    ]
+    assert len(calls) > 10  # the check itself still works
+    assert [call for call in calls if call[2] != 2] == []
+
+
 async def test_secret_looking_paths_are_withheld_and_counted(vault_dir):
     """Such notes are in no result; vault_info says how many there are, not which."""
     for name in SECRET_NAMES:

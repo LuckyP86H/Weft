@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import base64
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 
 from weft.scrub_labels import (
     key_value_spans,
@@ -280,6 +282,38 @@ _RULES: tuple[tuple[str, re.Pattern[str], Callable[[re.Match[str]], bool]], ...]
 )
 
 
+# --- The owner's own words (``redact_terms``) ------------------------------
+# What may stand between the words of a term: "Project Falcon" is also written
+# project-falcon, project_falcon, ProjectFalcon and Project%20Falcon, or broken
+# over two lines.
+_TERM_GAP = r"(?:[\s_-]|%20){0,20}"
+# Markers left by the rules above. A term such as "email" must not match in one.
+_MARKER = r"\[REDACTED:\w+\]"
+
+
+@lru_cache(maxsize=16)
+def _term_pattern(terms: tuple[str, ...]) -> re.Pattern[str] | None:
+    """One pattern for all ``terms``, longest first, or None when there are none.
+
+    A term matches anywhere, also inside a longer word, so that "Acme" covers
+    acme_prod and AcmeCorp. Only a term of up to three ASCII letters or digits
+    has to stand alone: "AI" would otherwise be found in "said".
+    """
+    options = []
+    for term in sorted({normalise(term).strip() for term in terms}, key=len, reverse=True):
+        words = [word for word in re.split(r"[\s_-]+", term) if word]
+        if not words:
+            continue
+        alone = len(term) <= 3 and term.isascii() and term.isalnum()
+        # An accented letter is one character or two, depending on who typed it.
+        for form in ("NFC", "NFD"):
+            option = _TERM_GAP.join(re.escape(unicodedata.normalize(form, w)) for w in words)
+            options.append(rf"(?<![A-Za-z0-9]){option}(?![A-Za-z0-9])" if alone else option)
+    if not options:
+        return None
+    return re.compile(rf"{_MARKER}|({'|'.join(dict.fromkeys(options))})", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class Redaction:
     """How many matches one category removed."""
@@ -301,7 +335,8 @@ def scrub(text: str, terms: Iterable[str] = ()) -> ScrubResult:
 
     ``terms`` are literal strings from the user's ``redact_terms`` setting
     (company names, codenames). They are matched case-insensitively, longest
-    first, so a term that contains another term wins.
+    first, so a term that contains another term wins. Code that has a ``Vault``
+    passes ``vault.redact_terms``.
 
     Text with nothing to redact is returned as it is. Otherwise the result has
     ``\\n`` line endings, no zero-width characters and ASCII letters where the
@@ -336,10 +371,9 @@ def scrub(text: str, terms: Iterable[str] = ()) -> ScrubResult:
         spans = find(result.translate(NARROW))
         result, counts[category] = replace_spans(result, spans, category)
 
-    literal_terms = sorted({t for t in terms if t}, key=len, reverse=True)
-    if literal_terms:
-        term_pattern = re.compile("|".join(re.escape(t) for t in literal_terms), re.IGNORECASE)
-        result, counts["term"] = term_pattern.subn("[REDACTED:term]", result)
+    if term_pattern := _term_pattern(tuple(terms)):
+        spans = [found.span() for found in term_pattern.finditer(result) if found[1]]
+        result, counts["term"] = replace_spans(result, spans, "term")
 
     redactions = tuple(Redaction(category, n) for category, n in counts.items() if n)
     return ScrubResult(scrubbed_text=result if redactions else text, redactions=redactions)

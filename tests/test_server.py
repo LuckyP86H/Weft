@@ -122,7 +122,7 @@ async def test_validation_errors_do_not_repeat_the_value(mcp_client):
 async def test_a_crash_is_logged_without_the_exception_text(mcp_client, monkeypatch, caplog):
     """An exception's message can quote an argument, so only its type and place are logged."""
 
-    def crash(text):
+    def crash(text, _terms):
         raise RuntimeError(f"cannot handle {text}")
 
     monkeypatch.setattr("weft.tools.scrub.scrub", crash)
@@ -146,6 +146,7 @@ async def test_vault_info_reports_the_injected_vault(mcp_client, vault_dir):
         "is_obsidian_vault": True,
         "note_count": 3,
         "notes_withheld": 0,
+        "paths_excluded": 0,
         "conventions_file": None,
     }
 

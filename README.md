@@ -13,10 +13,7 @@ The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (mile
 - `weft_suggest_links`: rank existing notes as `[[wikilink]]` candidates by the rare words they share; the agent decides what to link
 - `weft://conventions` (a resource): your vault's `AGENTS.md`, when it has one
 
-Not yet:
-
-- Your own `redact_terms` list (milestone 6), so company names and codenames are not redacted today.
-- Excluding folders from search and link suggestions. A note in `Security/` can still be searched and read in full. Its text is scrubbed, but the note is not skipped, so move such a folder out of the vault for now.
+You can also hide things of your own: words to redact (`redact_terms`: company names, codenames, people) and folders or notes the agent never sees. See [Hide your own words and folders](#hide-your-own-words-and-folders).
 
 What Weft won't do:
 
@@ -39,9 +36,11 @@ Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note 
 - Some ordinary text is redacted by mistake (numbers shaped like a phone number, such as `call 1700000000`, some code or prose after words like `token:`, and most Chinese text of four or more characters after `密码：`, because it could be the password; clear notes such as `密码：请联系管理员` are kept). Run `weft_scrub` first on a text that matters: it shows the result and writes nothing.
 - Handles such as `@name@mastodon.social` and addresses ending in `.local`, `.lan` or `.internal` are not treated as email.
 - When something is redacted, the rest of the text stays as it was, except that Windows line endings become plain ones, zero-width characters are dropped and full-width letters become ASCII ones.
-- The agent sees your text before Weft does.
+- `redact_terms` are matched as you wrote them, give or take case, spaces, `-` and `_`. A nickname, an abbreviation, a translation or a term split by formatting (`**Acme** Corp`) is a different word: add it too.
+- An excluded note is never read, but other notes may still mention it. `[[Divorce papers]]` in a note you do share shows that name.
+- The agent sees your text before Weft does. And an agent that can read files on your computer, as Claude Code can, doesn't need Weft to read the vault or Weft's own config file.
 
-Use Weft on personal notes only for now. Work notes wait for `redact_terms` and excluded folders (Phase 4 in the [roadmap](#roadmap)).
+Use Weft on personal notes only for now. `redact_terms` and excluded folders are there, but work notes wait until the [dogfood week](docs/dogfood-week.md) shows that they hold up.
 
 ## Setup
 
@@ -68,7 +67,23 @@ Weft has no built-in vault path. At startup it takes the first of:
 
 If none is set it refuses to start and tells you how to fix it. On a new laptop, just run `weft config detect` and `set-vault` again.
 
-Weft also refuses to start when `WEFT_CONFIG` names a file that isn't there, when the config file has a key it doesn't know or a setting of the wrong type, when `WEFT_CONFIG` or `WEFT_VAULT` is set but empty, or when the inbox is a hidden folder. Each of these would otherwise be ignored without a word.
+Weft also refuses to start when `WEFT_CONFIG` names a file that isn't there, when the config file has a key it doesn't know or a setting of the wrong type, when the inbox is excluded or has one of your `redact_terms` in its name, when `WEFT_CONFIG` or `WEFT_VAULT` is set but empty, or when the inbox is a hidden folder. Each of these would otherwise be ignored without a word.
+
+### Hide your own words and folders
+
+```sh
+uv run weft config add-term "Acme Corp" "Project Falcon"   # redacted wherever they appear
+uv run weft config add-term                                # or type them, so they stay out of your shell history
+uv run weft config exclude Security "Journal/Private.md"   # never listed, searched, read or linked
+uv run weft config show --terms                            # all settings; without --terms the words are only counted
+```
+
+`remove-term` and `include` undo them. Restart the Claude app afterwards: the server reads its settings when it starts.
+
+- "Project Falcon" also covers `project-falcon`, `PROJECT_FALCON`, `ProjectFalcon` and the two words on two lines. "Acme" also covers `acme_prod` and `AcmeCorp`. A term of up to three ASCII letters or digits has to stand alone, so "AI" doesn't turn "said" into a marker.
+- A note with a term in its path is withheld from every result, like one with an email address in its name. `weft doctor` says how many there are.
+- Both lists live in `~/.config/weft/config.json`, never in the vault: if you sync or publish the vault, the list would give away the very words it hides.
+- `weft audit` still checks excluded folders, because they sync too. It doesn't report your terms.
 
 ### Check what your vault already holds
 
@@ -167,9 +182,8 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 
 ## Roadmap
 
-- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above, plus the Phase 3.5 privacy work: more secret formats, one scrubbed read path, strict input and `weft audit`. Since then: `weft_read_note`, `weft_recent`, search by file name, `weft doctor`, and scrubbed notes kept in memory so that repeated searches are fast.
-- **Next: the dogfood week** on a personal-only vault, following [docs/dogfood-week.md](docs/dogfood-week.md).
-- **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that.
+- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above, plus the Phase 3.5 privacy work: more secret formats, one scrubbed read path, strict input and `weft audit`. Since then: your own `redact_terms` and excluded folders (Phase 4), `weft_read_note`, `weft_recent`, search by file name, `weft doctor`, and scrubbed notes kept in memory so that repeated searches are fast.
+- **Next: the dogfood week** on a personal-only vault, following [docs/dogfood-week.md](docs/dogfood-week.md). Work notes only after that.
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
 - **Later:** an evaluation of agent behavior, and a review prompt.
 

@@ -81,7 +81,7 @@ def audit_report(vault: Vault) -> tuple[list[Finding], int]:
         shown = path.relative_to(vault.root).as_posix()
         # Count markers, not just kinds: a name holding both a marker from an
         # earlier redaction and a real address is still a finding.
-        scrubbed_counts = Counter(_MARKER.findall(scrub_path(shown)))
+        scrubbed_counts = Counter(_MARKER.findall(scrub_path(shown, vault.redact_terms)))
         shown_counts = Counter(_MARKER.findall(shown))
         in_name = {
             category
@@ -108,9 +108,9 @@ def audit_report(vault: Vault) -> tuple[list[Finding], int]:
     return findings, checked
 
 
-def describe(finding: Finding, *, show_path: bool = False) -> str:
+def describe(finding: Finding, terms: tuple[str, ...], *, show_path: bool = False) -> str:
     """One line for the terminal. The path is scrubbed unless ``show_path``."""
-    path = finding.path if show_path else scrub_path(finding.path)
+    path = finding.path if show_path else scrub_path(finding.path, terms)
     parts = []
     if finding.in_name:
         parts.append(f"in the file name: {', '.join(finding.in_name)}")

@@ -16,8 +16,16 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from weft.capture import INBOX_DIR
-from weft.config import ENV_CONFIG, ENV_VAULT, ConfigError, read_inbox_dir, resolve_vault
+from weft.capture import INBOX_DIR, inbox_problem
+from weft.config import (
+    ENV_CONFIG,
+    ENV_VAULT,
+    ConfigError,
+    read_excluded,
+    read_inbox_dir,
+    read_redact_terms,
+    resolve_vault,
+)
 from weft.reading import note_counts
 from weft.recent import count_captures
 from weft.vault import Vault, VaultError
@@ -71,7 +79,11 @@ def run_checks(env: Mapping[str, str], config_path: Path) -> Iterator[Check]:
     try:
         resolved = resolve_vault(None, env, config_path)
         inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
-        vault = Vault(resolved.path)
+        vault = Vault(
+            resolved.path,
+            excluded=read_excluded(config_path),
+            redact_terms=read_redact_terms(config_path),
+        )
     except (ConfigError, VaultError) as exc:
         yield Check(PROBLEM, str(exc))
         return
@@ -88,13 +100,15 @@ def run_checks(env: Mapping[str, str], config_path: Path) -> Iterator[Check]:
             WARNING, "It has no .obsidian folder. Is it the vault itself, not a folder above it?"
         )
     yield _check_inbox(vault, inbox_dir)
+    yield from _check_privacy(vault)
     total, withheld = note_counts(vault)
     yield Check(OK if total else WARNING, f"Notes: {total}")
     if withheld:
         yield Check(
             WARNING,
             f"{withheld} of them left out of every result, because the path looks like it "
-            "holds a secret, an email or a phone number. To see which: weft audit --show-paths",
+            "holds a secret, an email, a phone number or one of your terms. To see which: "
+            "weft audit --show-paths",
         )
     if vault.conventions_path:
         yield Check(OK, "AGENTS.md found: Claude can read the vault's conventions")
@@ -106,13 +120,21 @@ def run_checks(env: Mapping[str, str], config_path: Path) -> Iterator[Check]:
     )
 
 
+def _check_privacy(vault: Vault) -> Iterator[Check]:
+    """What the owner hides. Terms are counted, not shown: this may get pasted somewhere."""
+    yield Check(OK, f"Your own redact_terms: {len(vault.redact_terms)}")
+    if vault.excluded:
+        yield Check(OK, f"Left out: {', '.join(vault.excluded)}")
+    for path in vault.excluded:
+        if not (vault.root / path).exists():
+            yield Check(WARNING, f"Left out, but not in the vault: {path}. Is it spelled right?")
+
+
 def _check_inbox(vault: Vault, inbox_dir: str) -> Check:
     """Would a capture land? Asked without writing anything."""
-    try:
-        folder = vault.peek_unique(inbox_dir, "weft-doctor.md").parent
-    except VaultError as exc:
-        return Check(PROBLEM, f"Inbox {inbox_dir}/: {exc}. Pick another: weft config set-inbox")
-    existing = folder
+    if problem := inbox_problem(vault, inbox_dir):
+        return Check(PROBLEM, f"Inbox {inbox_dir}/: {problem}. Pick another: weft config set-inbox")
+    folder = existing = vault.resolve(inbox_dir)
     while not existing.exists():
         existing = existing.parent
     if not os.access(existing, os.W_OK | os.X_OK):

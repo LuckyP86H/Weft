@@ -143,7 +143,7 @@ def suggest_links(
     if note_path is not None:
         source, text = read_note(vault, note_path)
     else:
-        text = scrub(text or "").scrubbed_text
+        text = scrub(text or "", vault.redact_terms).scrubbed_text
     terms = tokenize(text)
     if not terms or limit < 1:
         return []

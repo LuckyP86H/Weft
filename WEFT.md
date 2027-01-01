@@ -69,7 +69,7 @@ Two layers. v0.1 ships layer 2; layer 1 is parked (see §8).
 | Email addresses | Regex | `[REDACTED:email]` |
 | Phone numbers | Structure: North American, Chinese, or a `+`/`00` prefix; other 10-12 digit numbers only after a word such as `phone` or `电话` | `[REDACTED:phone]` |
 | ID and card numbers | Chinese resident ID, payment card and IBAN numbers with a valid check digit | `[REDACTED:id_number]` |
-| Configured terms | User's `redact_terms` list (milestone 6, not built yet): company name, project codenames, team names, internal URLs | `[REDACTED:term]` |
+| Configured terms | User's `redact_terms` list, case-insensitive, with any spacing, `-` or `_` between its words: company name, project codenames, team names, internal URLs | `[REDACTED:term]` |
 
 Markers are visible on purpose — you should *see* what was removed.
 
@@ -85,8 +85,8 @@ in a later layer, or in the agent's judgment).
 ### `weft_scrub`
 - **In:** `{ text: string }`
 - **Out:** `{ scrubbed_text, redactions: [{category, count}] }`
-- **Behavior:** pure function, no file I/O. Runs the §3 patterns (`redact_terms`
-  joins them in milestone 6).
+- **Behavior:** pure function, no file I/O. Runs the §3 patterns, then
+  the user's `redact_terms`.
 - **Why first:** the testable core. Table-driven unit tests live here.
 
 ### `weft_capture`
@@ -152,7 +152,7 @@ in a later layer, or in the agent's judgment).
 - **Why not auto-link:** linking is a judgment call → belongs in the agent.
 
 ### `weft_vault_info`
-- **In:** nothing. **Out:** `{ root, is_obsidian_vault, note_count, notes_withheld, conventions_file }`
+- **In:** nothing. **Out:** `{ root, is_obsidian_vault, note_count, notes_withheld, paths_excluded, conventions_file }`
 - **Behavior:** reports which vault the server is bound to, and how many notes
   are withheld because their path looks like it holds something sensitive. Milestone 0's
   proof-of-wiring tool, and the first call to make when something looks wrong.
@@ -217,9 +217,18 @@ you re-point Weft after moving to a new machine.
 
 `inbox_dir` lives in the same user config file (`weft config set-inbox`). It is
 vault-relative, must stay inside the vault, and defaults to `inbox`.
-`redact_terms` is still to come: it names your sensitive terms, so storing it
-*inside* a vault you sync or publish would leak the very list the scrubber
-hides. It goes in the user config file too.
+
+Two lists say what the agent must not see. They are in the user config file
+too, and `weft config show` counts the terms instead of printing them.
+
+- `redact_terms` (`weft config add-term`): words of your own to redact. Storing
+  them *inside* a vault you sync or publish would leak the very list the
+  scrubber hides. A note with a term in its path is withheld. Weft refuses to
+  start when the list is broken or the inbox's own name holds a term.
+- `excluded` (`weft config exclude`): folders or notes, relative to the vault.
+  `Vault` itself leaves them out, so no tool can list, read, link to or write
+  into one, not even through a symlink. Case is ignored, because on macOS
+  `security/` opens `Security/`. `weft audit` still looks there.
 
 ## 6. Note format
 
@@ -274,7 +283,7 @@ weft/
     cache.py              # scrubbed notes kept in memory until the file changes; never on disk
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
-    cli.py                # `weft serve`, `weft audit`, `weft doctor`, `weft config show|detect|set-vault|set-inbox`
+    cli.py                # `weft serve`, `weft audit`, `weft doctor`, `weft config ...`
     scrub.py              # (milestone 1) hygiene layer, pure functions; the one entry point
     scrub_labels.py       #   secrets found by their label: password: x, tables, headings
     scrub_numbers.py      #   phone, ID card and payment card numbers
@@ -323,7 +332,7 @@ Run locally: `uv run weft serve` (stdio JSON-RPC), or without uv:
 4. `weft_suggest_links` (done)
 5. `claude mcp add` → dogfood for one week on real daily inputs (after
    phase 3.5 below, on a vault with personal notes only)
-6. Per-vault settings (`redact_terms`; `inbox_dir` is done) + README polish
+6. Settings (`inbox_dir`, `redact_terms`, `excluded`) + README polish (done)
 
 Planning talks in phases. This is how they map to the milestones:
 
@@ -333,7 +342,7 @@ Planning talks in phases. This is how they map to the milestones:
 | 2 | 1-2, `weft_scrub` and `weft_capture` | done |
 | 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done |
 | 3.5 | scrubbing and read fixes, strict input, `weft audit`; plus `weft_read_note`, `weft_recent` and `weft doctor`, which the week needs; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
-| 4 | excluded folders and `redact_terms` (6), during the dogfood week; work notes only after both | later |
+| 4 | excluded folders and `redact_terms` (6); work notes only after the dogfood week has tried both | code done |
 | 5 | shaped by the dogfood week: a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
 
 **Definition of done for v0.1:** at least 10 captures on 4 or more days, 3 or
@@ -404,8 +413,8 @@ not a Resource or a Prompt. (Rule of thumb: tools *do* things, resources
 
 **`weft_scrub` — "is this safe to store?"**
 Paste anything work-adjacent into the Inspector first. If the report shows
-`[REDACTED:term]` hits, your `redact_terms` list is doing its job. Once
-`redact_terms` lands (milestone 6), tune it until real work notes come back clean.
+`[REDACTED:term]` hits, your `redact_terms` list is doing its job. Tune it
+until real work notes come back clean.
 
 **`weft_capture` — the daily driver.**
 In Claude Code or Claude Desktop, just talk:
@@ -413,7 +422,6 @@ In Claude Code or Claude Desktop, just talk:
 - *"quick thought: Bible study tonight was about stewardship"*
 - *"I read a PR that used CRDTs for collaborative editing, work-related"*
   → the agent picks `source_type: work`, the server scrubs company terms
-  (once `redact_terms` lands in milestone 6),
   the note lands in your inbox folder with `scrubbed: true`.
 
 **`weft_search` — "what did I think about X?"**
@@ -450,7 +458,7 @@ already has the note's `type`, `domain` and `summary`.
 ### A day in the life (the end goal, in miniature)
 
 - **Morning:** article → `weft_capture` → filed in 5 seconds, no filing system to maintain.
-- **Work:** PR insight → captured with `source_type: work` → company terms auto-redacted (once `redact_terms` lands) → safe in your personal vault.
+- **Work:** PR insight → captured with `source_type: work` → company terms auto-redacted → safe in your personal vault.
 - **Evening:** fleeting thought → captured → `weft_suggest_links` connects it to last week's book note → new idea you wouldn't have had.
 - **Weekend:** `weft_search` across the week → review in Obsidian graph → inspiration compounds.
 

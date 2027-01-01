@@ -14,10 +14,17 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from weft.audit import audit_report, describe
-from weft.capture import INBOX_DIR
+from weft.capture import INBOX_DIR, inbox_problem
 from weft.config import (
     ConfigError,
+    ResolvedVault,
+    add_excluded,
+    add_redact_terms,
+    read_excluded,
     read_inbox_dir,
+    read_redact_terms,
+    remove_excluded,
+    remove_redact_terms,
     resolve_vault,
     save_inbox_dir,
     save_vault_path,
@@ -28,6 +35,9 @@ from weft.doctor import OK, PROBLEM, client_setup, run_checks, server_command
 from weft.reading import scrub_path
 from weft.server import build_server
 from weft.vault import Vault
+
+
+_RESTART = "Restart the Claude app, or its weft server, to use it."
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -56,7 +66,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     config = sub.add_parser("config", help="inspect or change Weft's settings")
     config_sub = config.add_subparsers(dest="config_command", required=True)
-    config_sub.add_parser("show", help="print the resolved vault and where it came from")
+    show = config_sub.add_parser("show", help="print the resolved vault and the other settings")
+    show.add_argument("--terms", action="store_true", help="also print your redact_terms")
     config_sub.add_parser("detect", help="list vaults Obsidian knows about on this machine")
     set_vault = config_sub.add_parser("set-vault", help="save the vault path for this user")
     set_vault.add_argument("path")
@@ -64,6 +75,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "set-inbox", help="save the vault-relative folder captures go to"
     )
     set_inbox.add_argument("folder")
+    for name, text in (
+        ("add-term", "redact a word of your own: a company, a project, a person"),
+        ("remove-term", "stop redacting a word"),
+    ):
+        terms = config_sub.add_parser(name, help=text)
+        terms.add_argument(
+            "terms", nargs="*", help="without any, they are read from the terminal, one a line"
+        )
+    for name, text in (
+        ("exclude", "hide a folder or note of the vault from the agent"),
+        ("include", "stop hiding a folder or note"),
+    ):
+        paths = config_sub.add_parser(name, help=text)
+        paths.add_argument("paths", nargs="+", help="relative to the vault, such as Security")
     return parser
 
 
@@ -83,22 +108,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
 
-def _serve(cli_vault: str | None) -> int:
+def _open_vault(cli_vault: str | None) -> tuple[Vault, ResolvedVault, Path]:
+    """The vault with the owner's privacy settings on it. The only way commands open one."""
     config_path = user_config_path(must_exist=True)
     resolved = resolve_vault(cli_vault, os.environ, config_path)
+    vault = Vault(
+        resolved.path,
+        excluded=read_excluded(config_path),
+        redact_terms=read_redact_terms(config_path),
+    )
+    return vault, resolved, config_path
+
+
+def _serve(cli_vault: str | None) -> int:
+    vault, resolved, config_path = _open_vault(cli_vault)
     inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
+    if problem := inbox_problem(vault, inbox_dir):
+        raise ConfigError(f"Captures can't go to {inbox_dir}/: {problem}. See: weft doctor")
     print(
         f"weft: serving vault {resolved.path} (from {resolved.source}), "
-        f"capturing into {inbox_dir}/",
+        f"capturing into {inbox_dir}/, {len(vault.redact_terms)} term(s) of your own redacted, "
+        f"{len(vault.excluded)} path(s) left out",
         file=sys.stderr,
     )
-    build_server(Vault(resolved.path), inbox_dir=inbox_dir).run("stdio")
+    build_server(vault, inbox_dir=inbox_dir).run("stdio")
     return 0
 
 
 def _audit(cli_vault: str | None, *, show_paths: bool, as_json: bool = False) -> int:
     """Print the findings. Exit code 0: nothing found, 2: something to look at."""
-    vault = Vault(resolve_vault(cli_vault, os.environ, user_config_path(must_exist=True)).path)
+    vault, _, _ = _open_vault(cli_vault)
     # A terminal or pipe that can't show every character must not end the report early.
     sys.stdout.reconfigure(errors="backslashreplace")
     findings, checked = audit_report(vault)
@@ -112,7 +151,9 @@ def _audit(cli_vault: str | None, *, show_paths: bool, as_json: bool = False) ->
                     "files_to_look_at": len(findings),
                     "findings": [
                         {
-                            "path": f.path if show_paths else scrub_path(f.path),
+                            "path": f.path
+                            if show_paths
+                            else scrub_path(f.path, vault.redact_terms),
                             "in_name": list(f.in_name),
                             "lines": {category: list(at) for category, at in f.lines},
                             "not_read": f.not_read,
@@ -125,7 +166,7 @@ def _audit(cli_vault: str | None, *, show_paths: bool, as_json: bool = False) ->
         )
     else:
         for finding in findings:
-            print(describe(finding, show_path=show_paths))
+            print(describe(finding, vault.redact_terms, show_path=show_paths))
     print(
         f"weft: {len(findings)} file(s) to look at, {checked} text file(s) checked "
         f"in {vault.root}. Nothing was changed. "
@@ -149,6 +190,15 @@ def _doctor() -> int:
     return 0
 
 
+def _ask_for_terms() -> list[str]:
+    """Read terms from stdin, so that they don't end up in the shell's history."""
+    if sys.stdin.isatty():
+        print("One term per line. End with Ctrl-D on an empty line.", file=sys.stderr)
+    if terms := [line for line in sys.stdin.read().splitlines() if line.strip()]:
+        return terms
+    raise ConfigError("No terms were given.")
+
+
 def _config(args: argparse.Namespace) -> int:
     if args.config_command == "set-vault":
         stored = save_vault_path(user_config_path(), Path(args.path))
@@ -157,10 +207,21 @@ def _config(args: argparse.Namespace) -> int:
         stored = save_inbox_dir(user_config_path(), args.folder)
         print(f"Saved inbox folder: {stored}/")
     elif args.config_command == "show":
-        config_path = user_config_path(must_exist=True)
-        resolved = resolve_vault(None, os.environ, config_path)
+        vault, resolved, config_path = _open_vault(None)
         inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
         print(f"{resolved.path}\n  from {resolved.source}\n  captures go to {inbox_dir}/")
+        print(f"  left out: {', '.join(vault.excluded) or 'nothing'}")
+        print(f"  your own redact_terms: {len(vault.redact_terms)}")
+        if args.terms:
+            print("\n".join(f"    {term}" for term in vault.redact_terms))
+    elif args.config_command in ("add-term", "remove-term"):
+        change = add_redact_terms if args.config_command == "add-term" else remove_redact_terms
+        count = change(user_config_path(), args.terms or _ask_for_terms())
+        print(f"Saved: {count} term(s) in redact_terms. {_RESTART}")
+    elif args.config_command in ("exclude", "include"):
+        change = add_excluded if args.config_command == "exclude" else remove_excluded
+        left_out = change(user_config_path(), args.paths)
+        print(f"Left out now: {', '.join(left_out) or 'nothing'}. {_RESTART}")
     elif args.config_command == "detect":
         vaults = detect_vaults(obsidian_registry_path())
         if not vaults:

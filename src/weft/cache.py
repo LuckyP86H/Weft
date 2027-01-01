@@ -43,25 +43,31 @@ class ScrubbedNotes:
     def __init__(self, max_chars: int = MAX_CHARS) -> None:
         self._max_chars = max_chars
         self._chars = 0
-        self._notes: dict[Path, tuple[Version, str]] = {}
+        self._notes: dict[Path, tuple[Version, tuple[str, ...], str]] = {}
         self._lock = threading.Lock()
 
-    def get(self, path: Path) -> str | None:
-        """The text kept for the file as it is on disk now, or None."""
+    def get(self, path: Path, terms: tuple[str, ...]) -> str | None:
+        """The text kept for the file as it is on disk now, or None.
+
+        ``terms`` are the owner's redact_terms: text scrubbed with other ones
+        is not an answer.
+        """
         kept = self._notes.get(path)
         if kept is None:
             return None
         try:
             # Not following links: a note swapped for one must be read again,
             # which is where links are refused.
-            if version_of(os.lstat(path)) == kept[0]:
-                return kept[1]
+            if (version_of(os.lstat(path)), terms) == kept[:2]:
+                return kept[2]
         except OSError:
             pass  # gone, or no longer readable
         self._drop([path])
         return None
 
-    def put(self, path: Path, status: os.stat_result, text: str) -> None:
+    def put(
+        self, path: Path, terms: tuple[str, ...], status: os.stat_result, text: str
+    ) -> None:
         """Keep ``text``, scrubbed from the file that had ``status`` when it was opened."""
         if time.time_ns() - max(status.st_mtime_ns, status.st_ctime_ns) < SETTLE_NS:
             return
@@ -70,7 +76,7 @@ class ScrubbedNotes:
             # Full means full: making room would push out a note that the
             # next search, which goes through all of them, needs again.
             if self._chars + len(text) <= self._max_chars and path not in self._notes:
-                self._notes[path] = (version_of(status), text)
+                self._notes[path] = (version_of(status), terms, text)
                 self._chars += len(text)
 
     def keep_only(self, root: Path, paths: Collection[Path]) -> None:
@@ -81,4 +87,4 @@ class ScrubbedNotes:
         with self._lock:
             for path in paths:
                 if kept := self._notes.pop(path, None):
-                    self._chars -= len(kept[1])
+                    self._chars -= len(kept[2])

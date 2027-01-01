@@ -82,7 +82,7 @@ def body_start(text: str) -> int:
     return match.end() if match else 0
 
 
-def scrub_path(shown: str) -> str:
+def scrub_path(shown: str, terms: Sequence[str]) -> str:
     """Scrub a vault-relative path: name by name, then as a whole.
 
     On its own because ``/`` before a number, or ``.md`` after it, reads as part
@@ -91,19 +91,19 @@ def scrub_path(shown: str) -> str:
     bare, dot, suffix = shown.rpartition(".md")
     if suffix:  # ".md" is not the ending
         bare, dot = shown, ""
-    names = [scrub(name).scrubbed_text for name in (bare or suffix).split("/")]
-    return scrub("/".join(names) + dot).scrubbed_text
+    names = [scrub(name, terms).scrubbed_text for name in (bare or suffix).split("/")]
+    return scrub("/".join(names) + dot, terms).scrubbed_text
 
 
 def _is_withheld(vault: Vault, path: Path) -> bool:
     """True when showing this note's path or ``[[name]]`` could show a secret."""
-    return _is_sensitive_path(path.relative_to(vault.root).as_posix())
+    return _is_sensitive_path(path.relative_to(vault.root).as_posix(), vault.redact_terms)
 
 
 @lru_cache(maxsize=50_000)
-def _is_sensitive_path(shown: str) -> bool:
+def _is_sensitive_path(shown: str, terms: tuple[str, ...]) -> bool:
     # A badly encoded file name is not valid text, so it can't be sent at all.
-    return scrub_path(shown) != shown or any("\ud800" <= ch <= "\udfff" for ch in shown)
+    return scrub_path(shown, terms) != shown or any("\ud800" <= ch <= "\udfff" for ch in shown)
 
 
 def shareable_notes(vault: Vault) -> Iterator[Path]:
@@ -160,7 +160,9 @@ def _read_raw(path: Path) -> tuple[str, os.stat_result]:
     return raw, status
 
 
-def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
+def _read_scrubbed(
+    path: Path, terms: tuple[str, ...], containing: Sequence[str] = ()
+) -> str | None:
     """The whole file, scrubbed, or None when it can't be used.
 
     ``containing`` (already folded, no whitespace) skips the slow scrub for a
@@ -171,7 +173,7 @@ def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
     by milliseconds. Reading that needs a client far more precise than an agent.)
     A note scrubbed before is returned from memory, with or without the term.
     """
-    if (kept := _CACHE.get(path)) is not None:
+    if (kept := _CACHE.get(path, terms)) is not None:
         return kept
     try:
         raw, status = _read_raw(path)
@@ -181,8 +183,8 @@ def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
         folded = fold(normalise(raw))
         if not any(term in folded for term in containing):
             return None
-    text = scrub(raw).scrubbed_text
-    _CACHE.put(path, status, text)
+    text = scrub(raw, terms).scrubbed_text
+    _CACHE.put(path, terms, status, text)
     return text
 
 
@@ -208,7 +210,7 @@ def read_notes(
         if changed_since is not None and _unchanged_since(path, changed_since):
             continue
         named = any(term in name_key(path.stem) for term in containing)
-        text = _read_scrubbed(path, () if named else containing)
+        text = _read_scrubbed(path, vault.redact_terms, () if named else containing)
         if text is not None:
             yield path, text
 
@@ -256,12 +258,12 @@ def read_note(vault: Vault, note_path: str) -> tuple[Path, str]:
     """
     path = _find_note(vault, note_path)
     if path is not None:
-        text = _read_scrubbed(path)
+        text = _read_scrubbed(path, vault.redact_terms)
         if text is not None:
             return path, text
     raise NoteNotFoundError(
-        f"No markdown note at: {scrub(note_path).scrubbed_text} "
-        "(it is missing, hidden, withheld or unreadable, or it escapes the vault). "
+        f"No markdown note at: {scrub(note_path, vault.redact_terms).scrubbed_text} "
+        "(it is missing, hidden, excluded, withheld or unreadable, or it escapes the vault). "
         "Give the whole path from the vault root, as weft_search returns it."
     )
 
@@ -287,12 +289,14 @@ def read_for_audit(path: Path) -> tuple[str, str]:
 
     The one function that hands raw text on. It is for ``weft.audit`` only,
     which reports line numbers to the owner's terminal and is not an MCP tool.
+    The owner's own terms are not looked for: in their own notes a company name
+    is no finding, and it would bury the passwords.
     """
     raw = normalise(_read_raw(path)[0])
-    return raw, scrub(raw).scrubbed_text
+    return raw, scrub(raw, ()).scrubbed_text
 
 
 def read_conventions(vault: Vault) -> str | None:
     """The vault's ``AGENTS.md``, scrubbed, or None when it can't be read."""
     path = vault.conventions_path
-    return _read_scrubbed(path) if path else None
+    return _read_scrubbed(path, vault.redact_terms) if path else None

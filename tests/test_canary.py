@@ -43,18 +43,24 @@ CANARIES = {
     "basic": ("Authorization: Basic {}", "Y2FuYXJ5OmNhbmFyeTJCczh" + "iYXNpYw=="),
 }
 SECRETS = [secret for _, secret in CANARIES.values()]
+# The owner's own words, in config.json, and what they look like in the wild.
+TERMS = ["Project Nightjar", "夜鹰计划"]
+TERM_FORMS = ["Project Nightjar", "project-nightjar", "PROJECT_NIGHTJAR", "夜鹰计划"]
+# None of these may come out, in any case.
+FORBIDDEN = [*SECRETS, "nightjar", "夜鹰", "hidden-canary", "outside-canary", "excluded-canary"]
 
 
 def _text():
-    return "\n".join(f"topic zebra {name}\n" + shape.format(secret)
-                     for name, (shape, secret) in CANARIES.items())  # fmt: skip
+    lines = [f"topic zebra {name}\n" + shape.format(secret)
+             for name, (shape, secret) in CANARIES.items()]  # fmt: skip
+    return "\n".join([*lines, *(f"zebra {form} zebra" for form in TERM_FORMS)])
 
 
 @pytest.fixture(name="planted")
 def _planted(tmp_path):
     """A vault with canaries in bodies, names, hidden folders, AGENTS.md and beyond a symlink."""
     root = tmp_path / "vault"
-    for folder in (".obsidian", ".trash", "inbox"):
+    for folder in (".obsidian", ".trash", "inbox", "Private/deep"):
         (root / folder).mkdir(parents=True)
     (root / "all.md").write_text(_text(), encoding="utf-8")
     fields = "\n".join(
@@ -66,10 +72,16 @@ def _planted(tmp_path):
     (root / "AGENTS.md").write_text("# Rules\n" + _text(), encoding="utf-8")
     (root / ".trash" / "gone.md").write_text("zebra hidden-canary", encoding="utf-8")
     (root / f"zebra {SECRETS[3]}.md").write_text("zebra topic", encoding="utf-8")
+    (root / "Private" / "deep" / "x.md").write_text("zebra excluded-canary", encoding="utf-8")
+    (root / "Roadmap project-nightjar.md").write_text("zebra roadmap", encoding="utf-8")
+    (root / "terms.md").write_text("\n".join(f"zebra {form}" for form in TERM_FORMS), "utf-8")
+    settings = {"redact_terms": TERMS, "excluded": ["Private"]}
+    (tmp_path / "config.json").write_text(json.dumps(settings), encoding="utf-8")
     outside = tmp_path / "outside.md"
     outside.write_text("zebra outside-canary", encoding="utf-8")
     try:
         (root / "link.md").symlink_to(outside)
+        (root / "private link.md").symlink_to(root / "Private" / "deep" / "x.md")
     except OSError:
         pass  # no symlinks here; the rest still counts
     for name, (shape, secret) in CANARIES.items():
@@ -83,12 +95,15 @@ def _calls():
     yield "weft_vault_info", {}
     yield "weft_scrub", {"text": everything}
     yield "weft_recent", {"days": 365, "limit": 100}
-    for query in ("zebra", "canary", "zebra password secret topic", *SECRETS):
+    for query in ("zebra", "canary", "zebra password secret topic", *SECRETS, *TERM_FORMS,
+                  "nightjar", "excluded-canary"):
         yield "weft_search", {"query": query, "limit": 50}
         for size in (4, 8):
             yield "weft_search", {"query": query[:size], "limit": 50}
     yield "weft_suggest_links", {"text": everything}
-    for path in ("all.md", "all", ".trash/gone.md", "link.md", "../outside.md", SECRETS[3]):
+    for path in ("all.md", "all", "terms", ".trash/gone.md", "link.md", "../outside.md", SECRETS[3],
+                 "Private/deep/x.md", "private/deep/x", "private link", "[[x]]",
+                 "Roadmap project-nightjar", "roadmap"):
         yield "weft_suggest_links", {"note_path": path}
         yield "weft_read_note", {"note_path": path}
     for name in CANARIES:
@@ -98,7 +113,7 @@ def _calls():
         "weft_capture",
         {"text": everything, "source_type": "thought", **{f: everything for f in fields}},
     )
-    for shape, secret in CANARIES.values():
+    for shape, secret in [*CANARIES.values(), *(("plan {}", form) for form in TERM_FORMS)]:
         text = shape.format(secret)
         # fmt: off
         yield (
@@ -115,6 +130,11 @@ def _calls():
     yield "weft_recent", {"limit": 100}  # again, with the captures in the list
 
 
+def _env(root):
+    env = {k: v for k, v in os.environ.items() if k != "WEFT_VAULT"}
+    return env | {"WEFT_CONFIG": str(root.parent / "config.json")}
+
+
 def _converse(root, messages):
     """Send JSON-RPC lines to a real ``weft serve`` and return its stdout and stderr.
 
@@ -123,7 +143,7 @@ def _converse(root, messages):
     itself is killed with no idea which call did it. (Sending everything at
     once does not work: the server exits when stdin closes, mid-queue.)
     """
-    env = {k: v for k, v in os.environ.items() if k not in ("WEFT_VAULT", "WEFT_CONFIG")}
+    env = _env(root)
     with subprocess.Popen(
         [sys.executable, "-m", "weft", "serve", "--vault", str(root)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -190,15 +210,9 @@ def test_no_planted_secret_comes_out(planted):
     places = {f"reply to {call}": text for call, text in zip(labels, said)}
     places |= {f"file {p.name}": p.name + text for p, text in written.items()}
     places |= {"log": log, "extra output": rest}
-    leaks = [
-        (secret, str(where)[:120])
-        for where, text in places.items()
-        for secret in [*SECRETS, "hidden-canary", "outside-canary"]
-        if secret in text
-    ]
     # The owner's report is part of the promise too: it points at the
     # planted files without printing a secret or a secret-looking path.
-    env = {k: v for k, v in os.environ.items() if k not in ("WEFT_VAULT", "WEFT_CONFIG")}
+    env = _env(planted)
     audit = subprocess.run(
         [sys.executable, "-m", "weft", "audit", "--vault", str(planted)],
         capture_output=True, text=True, encoding="utf-8", env=env, timeout=60, check=False,
@@ -208,7 +222,7 @@ def test_no_planted_secret_comes_out(planted):
     leaks = [
         (secret, str(where)[:120])
         for where, text in places.items()
-        for secret in [*SECRETS, "hidden-canary", "outside-canary"]
-        if secret in text
+        for secret in FORBIDDEN
+        if secret.casefold() in text.casefold()
     ]
     assert not leaks

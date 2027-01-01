@@ -21,9 +21,9 @@ def scrubbed(monkeypatch):
     log = []
     real = reading.scrub
 
-    def spy(text):
+    def spy(text, terms):
         log.append(text)
-        return real(text)
+        return real(text, terms)
 
     monkeypatch.setattr(cache, "SETTLE_NS", 0)
     monkeypatch.setattr(reading, "_CACHE", ScrubbedNotes())
@@ -121,3 +121,12 @@ def test_a_full_cache_still_answers(vault, scrubbed, monkeypatch):
     _texts(vault)
     _texts(vault)
     assert scrubbed.count("falcon raven") == 1
+
+
+def test_text_scrubbed_with_other_terms_is_not_reused(vault, scrubbed):
+    """A word added to redact_terms must not come back from memory."""
+    assert _texts(vault)["b.md"] == "falcon eagle"
+    stricter = Vault(vault.root, redact_terms=["eagle"])
+    assert _texts(stricter)["b.md"] == "falcon [REDACTED:term]"
+    assert _texts(vault)["b.md"] == "falcon eagle"
+    assert scrubbed

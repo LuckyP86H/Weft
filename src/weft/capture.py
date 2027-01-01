@@ -28,7 +28,7 @@ from typing import get_args
 from weft.reading import scrub_path, shareable_notes
 from weft.scrub import Redaction, scrub
 from weft.types import SourceType
-from weft.vault import Vault
+from weft.vault import Vault, VaultError
 
 INBOX_DIR = "inbox"
 SOURCE_TYPES: tuple[str, ...] = get_args(SourceType)
@@ -105,7 +105,7 @@ def _hub_link(vault: Vault, hub: str) -> str:
     """
     name = hub.strip().removeprefix("[[").removesuffix("]]")
     name = name.split("|", 1)[0].split("#", 1)[0].strip()
-    if scrub(name).scrubbed_text != name:
+    if scrub(name, vault.redact_terms).scrubbed_text != name:
         raise ValueError(
             "hub looks like it contains a secret, an email address or a phone number, "
             "so it can't be written to a note. Leave hub out or rename that note."
@@ -193,6 +193,25 @@ def render_note(  # pylint: disable=too-many-arguments
     return note
 
 
+def inbox_problem(vault: Vault, inbox_dir: str) -> str | None:
+    """Why captures must not go to ``inbox_dir``, or None when they may.
+
+    Every capture returns its path, and search leaves out notes whose path the
+    scrubber would change. So an inbox named after a redacted term would give
+    the term away and lose the note.
+    """
+    if scrub_path(inbox_dir, vault.redact_terms) != inbox_dir:
+        return (
+            "its name holds something Weft redacts (one of your redact_terms, an email "
+            "address, a number), so search would leave out every note in it"
+        )
+    try:
+        vault.peek_unique(inbox_dir, "note.md")
+    except VaultError as exc:
+        return str(exc)
+    return None
+
+
 def capture(  # pylint: disable=too-many-arguments,too-many-locals
     vault: Vault,
     text: str,
@@ -220,7 +239,7 @@ def capture(  # pylint: disable=too-many-arguments,too-many-locals
     counts: Counter[str] = Counter()
 
     def clean(raw: str) -> str:
-        result = scrub(raw)
+        result = scrub(raw, vault.redact_terms)
         for r in result.redactions:
             counts[r.category] += r.count
         return result.scrubbed_text
@@ -241,14 +260,14 @@ def capture(  # pylint: disable=too-many-arguments,too-many-locals
     redactions = tuple(Redaction(category, n) for category, n in counts.items())
     slug = slugify(title or body)
     filename = f"{now:%Y-%m-%d-%H%M}-{slug}.md"
-    if scrub_path(filename) != filename:
+    if scrub_path(filename, vault.redact_terms) != filename:
         # The slug joins words with hyphens, so "400, 800, 1600" can come out shaped
         # like a phone number. Search would then withhold the note Weft just wrote.
         # Keep the words and drop the number-shaped parts before giving up on
         # a readable name altogether.
         words = [word for word in slug.split("-") if not word.isdigit()]
         filename = f"{now:%Y-%m-%d-%H%M}-{'-'.join(words) or 'note'}.md"
-        if scrub_path(filename) != filename:
+        if scrub_path(filename, vault.redact_terms) != filename:
             filename = f"{now:%Y-%m-%d-%H%M}-note.md"
     content = render_note(
         body,

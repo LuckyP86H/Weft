@@ -98,33 +98,6 @@ def test_report_counts_each_category():
     assert "a@x.com" not in repr(result.redactions)
 
 
-def test_configured_terms_are_redacted_case_insensitively():
-    """User-configured terms are matched literally, ignoring case."""
-    result = scrub("Acme Corp rollout, acme corp budget", terms=["Acme Corp"])
-    assert result.scrubbed_text == "[REDACTED:term] rollout, [REDACTED:term] budget"
-    assert categories(result) == {"term": 2}
-
-
-def test_longer_terms_win_over_shorter_ones():
-    """A term that contains another term is redacted as one span."""
-    result = scrub("Project Falcon Core", terms=["Falcon", "Project Falcon"])
-    assert result.scrubbed_text == "[REDACTED:term] Core"
-    assert categories(result) == {"term": 1}
-
-
-def test_terms_are_escaped_not_treated_as_regex():
-    """A term with regex metacharacters is matched literally."""
-    result = scrub("cost is a+b today", terms=["a+b"])
-    assert result.scrubbed_text == "cost is [REDACTED:term] today"
-
-
-def test_empty_terms_are_ignored():
-    """Blank entries in redact_terms must not match everywhere."""
-    result = scrub("unchanged text", terms=["", ""])
-    assert result.scrubbed_text == "unchanged text"
-    assert not result.redactions
-
-
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

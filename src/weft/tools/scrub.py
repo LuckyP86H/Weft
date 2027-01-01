@@ -17,24 +17,20 @@ from weft.scrub import scrub
 from weft.vault import Vault
 
 
-def register(mcp: MCPServer, vault: Vault) -> None:  # pylint: disable=unused-argument
-    """Register the ``weft_scrub`` tool on ``mcp``.
-
-    ``vault`` is accepted for a uniform ``register`` signature; scrubbing is
-    pure and reads no files.
-    """
+def register(mcp: MCPServer, vault: Vault) -> None:
+    """Register the ``weft_scrub`` tool on ``mcp``. From ``vault`` it uses only the terms."""
 
     @mcp.tool(name="weft_scrub", annotations=ToolAnnotations(readOnlyHint=True))
     def weft_scrub(
         text: Annotated[str, Field(description="Text to redact.")],
     ) -> dict[str, Any]:
-        """Redact secrets, emails, phone, ID and card numbers from ``text``.
+        """Redact secrets, emails, phone, ID and card numbers, and the user's own terms.
 
         Returns the scrubbed text (with visible [REDACTED:...] markers) and a
         report of how many of each category were removed. The report never
         contains the removed text itself.
         """
-        result = scrub(text)
+        result = scrub(text, vault.redact_terms)
         return {
             "scrubbed_text": result.scrubbed_text,
             "redactions": [asdict(r) for r in result.redactions],

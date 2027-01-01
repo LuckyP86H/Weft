@@ -1,11 +1,11 @@
 # Dogfood week
 
-One week of real use on a vault of **personal notes only**. The goal is the definition of done in [WEFT.md §9](../WEFT.md#9-build-order-milestones). No work notes yet, not even scrubbed ones: `redact_terms` and excluded folders are Phase 4, and this week decides what they should do.
+One week of real use on a vault of **personal notes only**. The goal is the definition of done in [WEFT.md §9](../WEFT.md#9-build-order-milestones). No work notes yet, not even scrubbed ones: this week tries out `redact_terms` and excluded folders on notes where a miss costs nothing.
 
 ## 0. Before you start
 
 - [ ] The vault holds personal notes only.
-- [ ] Folders such as `Security/` are **moved out of the vault**. Weft can't exclude a folder yet, so search reads everything that isn't hidden.
+- [ ] Folders such as `Security/` are excluded (`uv run weft config exclude Security`), or better, moved out of the vault: then no setting has to be right.
 - [ ] You run Weft from a checkout you won't develop in this week (a second clone is easiest), so a half-finished change never reaches the server you rely on.
 - [ ] The vault is backed up (or in git with a clean tree) before the first capture, so a bad week can be undone by restoring, not by hand-editing notes.
 - [ ] You wrote down the exact commit the server runs (`git rev-parse --short HEAD` in that checkout). If something odd happens mid-week, "which code was that?" has an answer, and the checkout does not move until the week ends.
@@ -17,6 +17,7 @@ One week of real use on a vault of **personal notes only**. The goal is the defi
 - [ ] `uv run weft config detect` lists the vaults Obsidian knows
 - [ ] `uv run weft config set-vault "/path/to/personal-vault"`
 - [ ] Optional, to share Nexus's inbox: `uv run weft config set-inbox "Inbox & Thoughts"`
+- [ ] Two or three `redact_terms` of your own: `uv run weft config add-term` (a person, a place, an old project)
 - [ ] `uv run weft doctor` shows the right vault and inbox and no PROBLEM line
 - [ ] `uv run weft audit --show-paths` lists nothing you mind Claude being near. Fix or move what it finds, then run it again. It checks text files beyond notes too (a plugin's `data.json`, a canvas, a stray `.env`), and the summary says how many it checked — an empty list over a handful of files is not the same as an empty list over the whole vault.
 - [ ] You know which output is safe to paste: plain `weft audit` scrubs paths and never prints matched text, so it can go in an issue. `--show-paths` output is for your eyes only; do not paste it into a chat.
@@ -38,6 +39,7 @@ Use made-up secrets only. In the Inspector: `npx @modelcontextprotocol/inspector
 - [ ] The same capture for real: the note is in the inbox in Obsidian, its frontmatter is right, and no fake secret is in it
 - [ ] `weft_search` for a word next to a fake secret: the snippet shows the marker. Searching for the fake secret itself finds nothing.
 - [ ] `weft_read_note` on the smoke note: the whole text comes back, with markers where the fake secrets were
+- [ ] Search for one of your `redact_terms`, and for a word that is only in an excluded folder: neither finds anything
 - [ ] `weft_suggest_links` on a real note of yours: the candidates make sense (the smoke note has too few words)
 - [ ] `uv run weft audit` after the smoke captures lists none of the notes Weft just wrote
 - [ ] Delete the smoke test notes
@@ -64,7 +66,7 @@ Friction worth noting, because it decides Phase 5:
 - Did Nexus clear the inbox smoothly as it filled up?
 - Was the search order good enough? Did Claude open the right notes with `weft_read_note`, and were they readable once scrubbed?
 - When did you want to append to or edit a note? Those moments are the case for guarded edits.
-- Which names or words did you wish were hidden? They are the first `redact_terms`.
+- Which names or words did you add to `redact_terms`, and which did it redact that it shouldn't have?
 
 Tips for search: use a few distinctive words with spaces between them (`膝盖 疼`, not `膝盖疼怎么办`). It looks at the text and the file name of each note.
 

@@ -7,7 +7,13 @@ import pytest
 
 from weft.config import (
     ConfigError,
+    add_excluded,
+    add_redact_terms,
+    read_excluded,
     read_inbox_dir,
+    read_redact_terms,
+    remove_excluded,
+    remove_redact_terms,
     resolve_vault,
     save_inbox_dir,
     save_vault_path,
@@ -241,3 +247,56 @@ def test_saving_replaces_a_symlink_instead_of_following_it(tmp_path):
     assert elsewhere.stat().st_mode & 0o777 == 0o644
     assert not cfg.is_symlink()
     assert read_inbox_dir(cfg) == "Inbox"
+
+
+def test_terms_are_added_once_and_removed(tmp_path):
+    """Case and spacing don't make a second entry; other settings stay."""
+    cfg = tmp_path / "config.json"
+    save_inbox_dir(cfg, "in")
+    assert add_redact_terms(cfg, ["Project  Falcon", "星火计划"]) == 2
+    assert add_redact_terms(cfg, ["project falcon", "Acme"]) == 3
+    assert read_redact_terms(cfg) == ("Project Falcon", "星火计划", "Acme")
+    assert "星火计划" in cfg.read_text(encoding="utf-8"), "readable when edited by hand"
+    assert remove_redact_terms(cfg, ["ACME"]) == 2
+    assert read_inbox_dir(cfg) == "in"
+
+
+def test_excluded_paths_are_added_and_removed(tmp_path):
+    """A slash at the end is how a shell completes a folder."""
+    cfg = tmp_path / "config.json"
+    assert add_excluded(cfg, ["Security/", "Journal/Private.md", "security"]) == [
+        "Security",
+        "Journal/Private.md",
+    ]
+    assert remove_excluded(cfg, ["Security"]) == ["Journal/Private.md"]
+    assert read_excluded(cfg) == ("Journal/Private.md",)
+
+
+@pytest.mark.parametrize("change", [remove_redact_terms, remove_excluded])
+def test_removing_what_is_not_there_changes_nothing(tmp_path, change):
+    """A typo must not look like success, and the message must not repeat a term."""
+    cfg = tmp_path / "config.json"
+    add_redact_terms(cfg, ["falcon"])
+    add_excluded(cfg, ["falcon"])
+    before = cfg.read_text(encoding="utf-8")
+    with pytest.raises(ConfigError, match="1 of these") as refused:
+        change(cfg, ["falcon", "falkon"])
+    assert "falkon" not in str(refused.value)
+    assert cfg.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("path", ["", ".", "..", "../x", "a/../b", "/etc"])
+def test_an_excluded_path_must_be_inside_the_vault(tmp_path, path):
+    """Anything else would exclude nothing, without a word."""
+    with pytest.raises(ConfigError, match="inside the vault"):
+        add_excluded(tmp_path / "config.json", [path])
+
+
+@pytest.mark.parametrize("stored", ["falcon", ["falcon", 1], {"falcon": 1}, None, ["-"]])
+def test_a_broken_terms_list_stops_weft_without_quoting_it(tmp_path, stored):
+    """Serving without the terms would be worse than not serving."""
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"redact_terms": stored}))
+    with pytest.raises(ConfigError) as refused:
+        read_redact_terms(cfg)
+    assert "falcon" not in str(refused.value)
