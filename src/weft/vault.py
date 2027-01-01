@@ -17,6 +17,19 @@ from pathlib import Path
 # hubs). Weft does not interpret it; it hands it to the agent.
 CONVENTIONS_FILE = "AGENTS.md"
 
+# Files that hold text and sync with the vault. A plugin's data.json, a
+# .canvas board or a stray .env can hold a key just as a note can, so
+# ``weft audit`` looks at all of these; the MCP tools still read only notes.
+TEXT_SUFFIXES = frozenset(
+    ".md .txt .json .yaml .yml .toml .ini .cfg .canvas .base .csv .tsv"
+    " .xml .html .htm .env".split()
+)
+
+
+def is_text_file(path: Path) -> bool:
+    """True for a file ``weft audit`` should look inside."""
+    return path.suffix.lower() in TEXT_SUFFIXES or path.name.lower().startswith(".env")
+
 
 class VaultError(Exception):
     """Base class for vault problems."""
@@ -155,13 +168,47 @@ class Vault:
         Symlinks are never listed: the target is either a note that is listed
         under its own path, or something Weft must not read.
         """
-        found: list[Path] = []
-        for folder, subfolders, files in self.root.walk():
-            subfolders[:] = [name for name in subfolders if not name.startswith(".")]
-            found += [folder / name for name in files if name.lower().endswith(".md")]
-        for path in sorted(found):
+        for path in self._walk_files(hidden=False, suffixes={".md"}):
             if self.locate(path) == path:
                 yield path
+
+    def iter_all_text(self) -> Iterator[Path]:
+        """Every text file, hidden folders included. Only for ``weft audit``."""
+        for path in self._walk_files(hidden=True, suffixes=TEXT_SUFFIXES):
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+    def iter_unchecked(self) -> Iterator[tuple[Path, str]]:
+        """What ``iter_all_text`` can't see into, with the reason.
+
+        A link to something inside the vault is fine: that is checked under
+        its own path. A broken link is listed too: silence would read as
+        "checked", and what it pointed at may still sync from elsewhere.
+        """
+        closed: list[OSError] = []
+        found: list[tuple[Path, str]] = []
+        for folder, subfolders, files in self.root.walk(on_error=closed.append):
+            for path in (folder / name for name in sorted(subfolders + files)):
+                if not path.is_symlink() or not (is_text_file(path) or path.is_dir()):
+                    continue
+                if not path.exists():
+                    found.append((path, "a broken link"))
+                elif not path.resolve().is_relative_to(self.root):
+                    found.append((path, "a link that leaves the vault"))
+        found += [(Path(error.filename), "a folder that can't be opened") for error in closed]
+        yield from sorted(found)
+
+    def _walk_files(self, *, hidden: bool, suffixes: frozenset[str] | set[str]) -> list[Path]:
+        found: list[Path] = []
+        for folder, subfolders, files in self.root.walk():
+            if not hidden:
+                subfolders[:] = [name for name in subfolders if not name.startswith(".")]
+            found += [
+                folder / name
+                for name in files
+                if Path(name).suffix.lower() in suffixes or name.lower().startswith(".env")
+            ]
+        return sorted(found)
 
     @property
     def is_obsidian_vault(self) -> bool:

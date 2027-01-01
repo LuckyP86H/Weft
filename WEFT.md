@@ -142,6 +142,13 @@ in a later layer, or in the agent's judgment).
 - **Reads go through `reading.py`:** visible notes inside the vault only, whole
   file, scrubbed.
 
+### Command `weft audit` (not a tool)
+- Lists existing text files the scrubber would change (notes, plugin
+  `data.json`, canvas boards, a stray `.env`): file, category, lines, and
+  how many files were checked; `--json` for scripts. It
+  edits nothing, because Weft never edits existing notes. It is a terminal
+  command because an agent has no use for a map of where secrets live.
+
 ### Resource `weft://conventions`
 - **What:** the vault's own `AGENTS.md` (frontmatter fields, folders, hubs),
   scrubbed, offered only when the vault has one. The server instructions tell
@@ -235,13 +242,14 @@ weft/
     reading.py            # the one place note text is read: whole file in, scrubbed text out
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
-    cli.py                # `weft serve`, `weft config show|detect|set-vault|set-inbox`
+    cli.py                # `weft serve`, `weft audit`, `weft config show|detect|set-vault|set-inbox`
     scrub.py              # (milestone 1) hygiene layer, pure functions; the one entry point
     scrub_labels.py       #   secrets found by their label: password: x, tables, headings
     scrub_numbers.py      #   phone, ID card and payment card numbers
     capture.py            # (milestone 2) frontmatter + filename generation + inbox write
     search.py             # (milestone 3) term-frequency search, pure functions
     links.py              # (milestone 4) token-overlap link suggestions, pure functions
+    audit.py              # which existing notes hold something secret-looking, for the owner
   tests/                  # one file per layer; test_cli_stdio.py runs the real server
 ```
 

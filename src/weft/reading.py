@@ -2,7 +2,8 @@
 
 The vault may hold notes that were never captured through Weft (a credentials
 cheatsheet, say), and whatever a tool returns goes to the agent and on to its
-model provider. So raw text never leaves this module. The scrubber sees the
+model provider. So raw text never leaves this module (``weft audit``, which
+reports to the owner's terminal, is the one exception). The scrubber sees the
 whole file, not an excerpt: it needs the surrounding lines to recognise a
 private key, or a password written on the line after its label.
 
@@ -182,6 +183,16 @@ def read_note(vault: Vault, note_path: str) -> tuple[Path, str]:
         "(it is missing, hidden, withheld or unreadable, or it escapes the vault). "
         "Give the whole path from the vault root, as weft_search returns it."
     )
+
+
+def read_for_audit(path: Path) -> tuple[str, str]:
+    """The raw and the scrubbed file, to work out where the matches are.
+
+    The one function that hands raw text on. It is for ``weft.audit`` only,
+    which reports line numbers to the owner's terminal and is not an MCP tool.
+    """
+    raw = normalise(_read_raw(path))
+    return raw, scrub(raw).scrubbed_text
 
 
 def read_conventions(vault: Vault) -> str | None:
