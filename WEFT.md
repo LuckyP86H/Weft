@@ -65,10 +65,10 @@ Two layers. v0.1 ships layer 2; layer 1 is parked (see §8).
 
 | Category | Method | Marker |
 |---|---|---|
-| Credentials & secrets | Regex: known token formats (`sk-…`, GitHub, GitLab, Slack, AWS, Google, Stripe, Hugging Face, npm, JWT), private key blocks, bearer and Basic auth, `user:password@` in URLs; and `key: value` pairs whose key names a secret (`password`, `DB_PASSWORD`, `"clientSecret"`, `密码：`) and whose value looks like one, not a common placeholder (`required`, `${VAR}`) or simple code (`os.getenv(...)`, though a literal default inside it is redacted) | `[REDACTED:credential]` |
+| Credentials & secrets | Regex: known token formats (`sk-…`, GitHub, GitLab, Slack, AWS, Google, Stripe, Hugging Face, npm, Telegram, SendGrid, Linear, Supabase, Shopify, Twilio, age, Discord webhooks, JWT), private key blocks, bearer and Basic auth, `user:password@` in URLs, values named by a header, a command-line flag, a Wi-Fi QR code or a `.netrc` line; and `key: value` pairs whose key names a secret (`password`, `DB_PASSWORD`, `"clientSecret"`, `密码：`) and whose value looks like one, not a common placeholder (`required`, `${VAR}`) or simple code (`os.getenv(...)`, though a literal default inside it is redacted) | `[REDACTED:credential]` |
 | Email addresses | Regex | `[REDACTED:email]` |
 | Phone numbers | Structure: North American, Chinese, or a `+`/`00` prefix; other 10-12 digit numbers only after a word such as `phone` or `电话` | `[REDACTED:phone]` |
-| ID and card numbers | Chinese resident ID and payment card numbers with a valid check digit | `[REDACTED:id_number]` |
+| ID and card numbers | Chinese resident ID, payment card and IBAN numbers with a valid check digit | `[REDACTED:id_number]` |
 | Configured terms | User's `redact_terms` list (milestone 6, not built yet): company name, project codenames, team names, internal URLs | `[REDACTED:term]` |
 
 Markers are visible on purpose — you should *see* what was removed.

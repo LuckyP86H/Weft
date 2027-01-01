@@ -41,9 +41,22 @@ _INVISIBLE = re.compile(
 )
 
 
+# Full-width letters are the same letters to a reader, so "ｐａｓｓｗｏｒｄ：x"
+# and "ｓｋ-..." must not walk past rules written for ASCII. Only letters and
+# the few signs a label or token is built from are folded; full-width digits
+# and Chinese punctuation keep their shape (phone numbers already fold digits
+# in their own copy, in scrub_numbers).
+_FULLWIDTH = str.maketrans(
+    {chr(0xFF21 + i): chr(0x41 + i) for i in range(26)}
+    | {chr(0xFF41 + i): chr(0x61 + i) for i in range(26)}
+    | {"＠": "@", "－": "-", "＿": "_"}
+)
+
+
 def normalise(text: str) -> str:
-    """One kind of line ending, and no invisible characters."""
-    return _INVISIBLE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    """One kind of line ending, no invisible characters, ASCII letters."""
+    folded = text.translate(_FULLWIDTH)
+    return _INVISIBLE.sub("", folded.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 _PRIVATE_KEY = re.compile(
@@ -68,6 +81,68 @@ _URL_PLACEHOLDER = re.compile(
     r"\$\{\w+\}|\$[A-Z_]+|<[A-Za-z][A-Za-z_-]*>|\{\{?[A-Za-z_.]+\}?\}|%s"
     r"|[*•.…]{3,}|[xX]{3,}"
 )
+
+# --- Secrets named by where they stand --------------------------------------
+# A header, a command-line flag or a Wi-Fi QR code says what the value is, so
+# the value needs no telltale shape of its own. Each pattern names the value
+# in a group called "value"; only that span is replaced, so the header, the
+# flag and the user name stay readable.
+_CONTEXT_VALUES = (
+    # "Authorization: Token x" and "ApiKey x" sit beside Bearer and Basic.
+    re.compile(
+        r"(?i:(?:proxy-)?authorization[\"']?\s{0,3}[:=]\s{0,3}[\"']?"
+        r"(?:token|api[-_]?key)\s+)(?P<value>[A-Za-z0-9._~+/=-]{4,})"
+    ),
+    # Digest auth: the response is a hash of the password, so it goes; the
+    # user name and realm beside it are not secret and stay.
+    re.compile(
+        r"(?i:authorization[\"']?\s{0,3}[:=]\s{0,3}digest\b[^\n]{0,300}?"
+        r"response\s*=\s*\")(?P<value>[0-9a-f]{16,})"
+    ),
+    # "--password x", "--token=x": the flag is the label. A value that is
+    # itself a flag means the flag was given no value, so it is left alone.
+    re.compile(
+        r"(?<![\w-])--(?:password|passwd|passphrase|token|api[-_]?key|secret)"
+        r"(?:[ \t]+|=)(?P<value>\"[^\"\n]+\"|'[^'\n]+'|(?!--)[^\s]+)"
+    ),
+    # "curl -u user:pw" (the password half only) and "sshpass -p pw".
+    re.compile(
+        r"(?i:\b(?:curl|wget)\b[^\n]{0,200}?(?:\s-u|\s--user)(?:[ \t]+|=)"
+        r"[^\s:'\"]+:)(?P<value>[^\s'\"]+)"
+    ),
+    re.compile(r"\bsshpass\b[^\n]{0,80}?\s-p[ \t]?(?P<value>[^\s'\"]+)"),
+    # A Wi-Fi QR code: "WIFI:T:WPA;S:Home;P:pw;;".
+    re.compile(r"\bWIFI:(?:[^;\n]*;)*?P:(?P<value>(?:\\.|[^;\\\n])+)"),
+    # A .netrc line: "machine host login user password pw".
+    re.compile(r"\bmachine[ \t]+\S+[ \t]+login[ \t]+\S+[ \t]+password[ \t]+(?P<value>\S+)"),
+)
+# Only session-like cookies are credentials. "Cookie: theme=dark" is a
+# preference, and redacting it would teach the reader to ignore markers.
+_COOKIE_HEADER = re.compile(r"(?im)^[ \t]*(?:set-)?cookie[ \t]*:[ \t]*(?P<rest>[^\n]*)")
+_COOKIE_PAIR = re.compile(
+    r"(?i)(?:^|;[ \t]*)(?P<name>[A-Za-z0-9_.-]*(?:session|token|auth|jwt|remember)"
+    r"[A-Za-z0-9_.-]*|(?:[A-Za-z0-9_-]+\.)?sid|phpsessid|jsessionid)=(?P<value>[^;\s]{4,})"
+)
+
+
+def _context_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of values whose surroundings name them as secrets."""
+    spans = []
+    for pattern in _CONTEXT_VALUES:
+        for match in pattern.finditer(text):
+            value = match["value"].strip("\"'")
+            if not _URL_PLACEHOLDER.fullmatch(value):
+                spans.append(match.span("value"))
+    for header in _COOKIE_HEADER.finditer(text):
+        for pair in _COOKIE_PAIR.finditer(header["rest"]):
+            if not _URL_PLACEHOLDER.fullmatch(pair["value"]):
+                start = header.start("rest") + pair.start("value")
+                spans.append((start, start + len(pair["value"])))
+    kept: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if not kept or start >= kept[-1][1]:
+            kept.append((start, end))
+    return kept
 
 
 # --- Token formats that are recognisable without a key ---------------------
@@ -97,6 +172,19 @@ _TOKEN = re.compile(
     # Hugging Face (34) and npm (36).
     rf"|{_START}hf_[A-Za-z0-9]{{30,}}"
     rf"|{_START}npm_[A-Za-z0-9]{{30,}}"
+    # Telegram bot tokens are "<bot id>:<35 characters>"; the colon and the
+    # length together are the tell, since either half alone is ordinary.
+    rf"|{_START}\d{{8,10}}:[A-Za-z0-9_-]{{35}}(?![A-Za-z0-9_-])"
+    # SendGrid, Linear, Supabase, Shopify and Twilio keys carry their name.
+    rf"|{_START}SG\.[A-Za-z0-9_-]{{16,}}\.[A-Za-z0-9_-]{{16,}}"
+    rf"|{_START}lin_api_[A-Za-z0-9]{{20,}}"
+    rf"|{_START}sbp_[A-Za-z0-9]{{30,}}"
+    rf"|{_START}shp(?:at|ca|pa|ss)_[0-9a-f]{{24,}}"
+    rf"|{_START}SK[0-9a-f]{{32}}{_END}"
+    # A Discord webhook URL is itself the credential: whoever has it can post.
+    rf"|{_START}discord(?:app)?\.com/api/webhooks/\d{{17,20}}/[A-Za-z0-9_-]{{20,}}"
+    # An age secret key is bech32, which has no "1", "b", "i" or "o" in it.
+    rf"|{_START}AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{{58}}{_END}"
     # JWT: base64url parts, the first one a JSON object ('{"' encodes to "eyJ").
     # An encrypted token has five parts and may leave the second one empty.
     # The header has an upper limit to keep matching linear.
@@ -210,7 +298,8 @@ def scrub(text: str, terms: Iterable[str] = ()) -> ScrubResult:
     first, so a term that contains another term wins.
 
     Text with nothing to redact is returned as it is. Otherwise the result has
-    ``\\n`` line endings and no zero-width characters.
+    ``\\n`` line endings, no zero-width characters and ASCII letters where the
+    original had full-width ones.
     """
     counts: Counter[str] = Counter()
     # Private keys go first: "private_key: -----BEGIN" would otherwise lose its
@@ -224,6 +313,8 @@ def scrub(text: str, terms: Iterable[str] = ()) -> ScrubResult:
         if not _URL_PLACEHOLDER.fullmatch(login["password"])
     ]
     result, matched = replace_spans(result, logins)
+    counts["credential"] += matched
+    result, matched = replace_spans(result, _context_spans(result))
     counts["credential"] += matched
     for redact in (redact_tables, redact_below_labels):
         result, matched = redact(result)

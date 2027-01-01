@@ -118,8 +118,8 @@ def _in_identifier(match: re.Match[str]) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9]__[A-Za-z]", before + after))
 
 
-# --- ID card and payment card numbers --------------------------------------
-# Both carry a check digit, so a match is hardly ever an ordinary long number.
+# --- ID card, payment card and IBAN numbers --------------------------------
+# All three carry a check digit, so a match is hardly ever an ordinary number.
 _ID_CARD = re.compile(r"(?<![A-Za-z0-9.])[1-9]\d{5}(?:19|20)\d{9}[0-9Xx](?![A-Za-z0-9])")
 _ID_CARD_WEIGHTS = (7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2)
 # Visa, Mastercard, UnionPay, Discover and Amex: 15 to 19 digits, plain or in groups.
@@ -146,10 +146,52 @@ def _is_card(match: re.Match[str]) -> bool:
     return total % 10 == 0 and not (_ID_WORD.search(before) or _in_identifier(match))
 
 
+# An IBAN is a country code, two check digits and up to 30 more characters,
+# often written in groups of four. Uppercase only: a lowercase run of that
+# shape is far more likely to be an identifier in code.
+_IBAN = re.compile(
+    r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?"
+    r"(?![A-Za-z0-9])"
+)
+# How long each country's IBAN is. A country not listed here is not checked,
+# so a made-up code with a lucky check digit is still kept.
+_IBAN_LENGTHS = {
+    "AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16,
+    "BG": 22, "BH": 22, "BR": 29, "BY": 28, "CH": 21, "CR": 22, "CY": 28,
+    "CZ": 24, "DE": 22, "DJ": 27, "DK": 18, "DO": 28, "EE": 20, "EG": 29,
+    "ES": 24, "FI": 18, "FO": 18, "FR": 27, "GB": 22, "GE": 22, "GI": 23,
+    "GL": 18, "GR": 27, "GT": 28, "HR": 21, "HU": 28, "IE": 22, "IL": 23,
+    "IQ": 23, "IS": 26, "IT": 27, "JO": 30, "KW": 30, "KZ": 20, "LB": 28,
+    "LC": 32, "LI": 21, "LT": 20, "LU": 20, "LV": 21, "LY": 25, "MC": 27,
+    "MD": 24, "ME": 22, "MK": 19, "MR": 27, "MT": 31, "MU": 30, "NL": 18,
+    "NO": 15, "PK": 24, "PL": 28, "PS": 29, "PT": 25, "QA": 29, "RO": 24,
+    "RS": 22, "SA": 24, "SC": 31, "SD": 18, "SE": 24, "SI": 19, "SK": 24,
+    "SM": 27, "SO": 23, "ST": 25, "SV": 28, "TL": 23, "TN": 24, "TR": 26,
+    "UA": 29, "VA": 22, "VG": 24, "XK": 20,
+}  # fmt: skip
+
+
+def _is_iban(match: re.Match[str]) -> bool:
+    """An IBAN: the country's length, and the mod-97 check digit holds."""
+    number = match.group().replace(" ", "")
+    if _IBAN_LENGTHS.get(number[:2]) != len(number):
+        return False
+    # Move the first four characters to the end, read letters as numbers
+    # (A=10 .. Z=35), and the whole thing must leave remainder 1 mod 97.
+    rearranged = number[4:] + number[:4]
+    remainder = 0
+    for char in rearranged:
+        digits = char if char.isdigit() else str(ord(char) - 55)
+        for digit in digits:
+            remainder = (remainder * 10 + int(digit)) % 97
+    return remainder == 1
+
+
 def id_number_spans(narrow: str) -> Iterator[tuple[int, int]]:
-    """Find ID card and payment card numbers."""
+    """Find ID card, payment card and IBAN numbers."""
     spans = [m.span() for m in _ID_CARD.finditer(narrow) if _is_id_card(m)]
     spans += [m.span() for m in _CARD.finditer(narrow) if _is_card(m)]
+    spans += [m.span() for m in _IBAN.finditer(narrow) if _is_iban(m)]
     done = 0
     for start, end in sorted(set(spans)):
         if start >= done:

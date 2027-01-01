@@ -23,11 +23,12 @@ _VALUE = rf"\S(?:[^\s{_PUNCT}]|[{_PUNCT}]+(?=[!-~]))*"
 _TAG = r"</?(?:b|strong|i|em|u|code|kbd|mark|span|font|label)\b[^<>\n]{0,80}>"
 _LABELS_PASSWORD = "密码|密碼|口令"
 _LABELS_TOKEN = "密钥|秘钥|私钥|令牌|金鑰"
+_LABELS_CODE = "验证码|驗證碼|动态码|動態碼"
 _KEY = re.compile(
     rf"""(?P<open>["'`*~]{{0,3}})
     (?P<key>(?<![A-Za-z0-9_.-])(?<!REDACTED:)
-        (?:(?i:(?:api|access|secret|private|auth)[ ]key)|[A-Za-z0-9_.-]+)
-        |(?:{_LABELS_PASSWORD}|{_LABELS_TOKEN})\d{{0,2}})
+        (?:(?i:(?:api|access|secret|private|auth)[ ]key|(?:verification|recovery|backup)[ ]codes?)|[A-Za-z0-9_.-]+)
+        |(?:{_LABELS_PASSWORD}|{_LABELS_TOKEN}|{_LABELS_CODE})\d{{0,2}})
     ["'`*~]{{0,3}}\]?(?P<note>[ ]?[（(][^（()）\n]{{1,20}}[)）])?
     (?P<before>(?:\s|{_TAG})*)(?P<sep>[是为為]?[:=：＝]{{1,3}}>?|[是为為])
     (?:[*_~`]{{1,2}}(?=\s)|(?P=open)(?=\s))?(?P<tag>(?:[ \t]*{_TAG})+)?
@@ -53,7 +54,7 @@ _BARE_ASCII = re.compile(rf"[!-~]+(?:[{_PUNCT}]+[!-~]+)*")
 # next line. Only placeholders and code are exempt.
 _ALWAYS = re.compile(r"(?i)(?:^|[.-])(?:password|api[_-]?key)$")
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
-_PASSWORD_WORDS = ("password", "passwd", "passphrase")
+_PASSWORD_WORDS = ("password", "passwd", "passphrase", "passcode")
 _TOKEN_WORDS = {
     "secret", "secrets", "token", "apikey", "secretkey", "privatekey", "accesskey", "accesstoken",
     "authtoken", "credential", "credentials", "authorization",
@@ -130,7 +131,7 @@ _NEXT_ENV_LINE = re.compile(r"[A-Z_][A-Z0-9_]*=")
 _NEXT_PARAMETER = re.compile(r"&(?=[A-Za-z0-9_.%\[\]-]{1,64}=)")
 
 
-def _key_kind(key: str) -> str | None:
+def _key_kind(key: str) -> str | None:  # pylint: disable=too-many-return-statements
     """Classify a key by its whole words: ``"password"``, ``"token"``, ``"key"`` or none.
 
     ``"loose"`` is for "pass" and "pw": they are everyday words too, so their
@@ -145,14 +146,26 @@ def _key_kind(key: str) -> str | None:
     singular = [w[:-1] if w.endswith("s") else w for w in words]
     if words and ({words[-1], singular[-1]} & _METADATA_WORDS or "per" in words):
         return None
+    if words in (["pass"], ["pw"], ["pin"], ["passcode"]):
+        # A PIN is an everyday word too (a bowling pin, a GPIO pin), so the
+        # value must look like one: digits, or a generated-looking string.
+        return "loose"
     if (
         re.fullmatch(_LABELS_PASSWORD, key)
         or any(w.endswith(_PASSWORD_WORDS) or w == "pwd" for w in singular)
         or (words[-1:] == ["pass"] and _ACCOUNT_WORDS.intersection(words))
     ):
         return "password"
-    if words in (["pass"], ["pw"]):
-        return "loose"
+    if (
+        words in (["otp"], ["totp"])
+        or re.fullmatch(_LABELS_CODE, key)
+        or (
+            words[-1:] in (["code"], ["codes"])
+            and {"recovery", "backup", "verification", "otp", "totp", "2fa", "mfa"}
+            .intersection(words)
+        )
+    ):
+        return "code"  # "recovery codes:", "verification code:", "验证码："
     if (
         re.fullmatch(_LABELS_TOKEN, key)
         or _TOKEN_WORDS.intersection(words)
@@ -227,10 +240,17 @@ def _is_password_shaped(value: str, shortest: int = 6) -> bool:
     return looks_generated(core) or re.search(r"\w[!@#$%^*]\w", core) is not None
 
 
-def _looks_secret(kind: str, value: str, env_line: bool, quoted: bool) -> bool:
+def _looks_secret(  # pylint: disable=too-many-return-statements
+    kind: str, value: str, env_line: bool, quoted: bool
+) -> bool:
     """Decide by shape, so prose and code after a key-like word are kept."""
     if kind == "loose":
         return _is_password_shaped(value, 4)
+    if kind == "code":
+        # A one-time or recovery code is often plain digits, which the token
+        # rules below would keep as a price. The label is the evidence here;
+        # a warning phrase after it ("验证码：请勿告诉他人") is not shaped like one.
+        return len(value) >= 4 and (value.isdigit() or _is_password_shaped(value, 4))
     if kind == "password":
         # A password may itself be Chinese ("密码：我的中文口令123"); the key
         # already named it a password, so non-ASCII is not prose evidence here.
@@ -288,7 +308,7 @@ def _read_value(
         return (bare.group(), bare.end(), False) if bare else None
     stop = _next_secret_key(text, start, min(start + _VALUE_WINDOW, len(text)))
     bare = _BARE_ASCII.match(text, start, stop)
-    if kind in ("password", "token"):
+    if kind in ("password", "token", "code"):
         # The value may be, or end in, Chinese ("密码：我的中文口令123",
         # "DB_PASSWORD=hunter中文123"): _BARE_ASCII alone reads none of the
         # first and only half of the second. _BARE_ANY still stops at Chinese
@@ -466,6 +486,8 @@ def _label_kind(label: str) -> str | None:
         return None
     if re.search(_LABELS_PASSWORD, label):
         return "password"
+    if re.search(_LABELS_CODE, label):
+        return "code"
     if re.search(_LABELS_TOKEN, label):
         return "token"
     kind = _key_kind("_".join(re.findall(r"[A-Za-z0-9]+", label)))
@@ -474,7 +496,7 @@ def _label_kind(label: str) -> str | None:
     return kind
 
 
-_SHORTEST = {"password": 4, "loose": 6, "token": 6}
+_SHORTEST = {"password": 4, "loose": 6, "token": 6, "code": 4}
 _CELL_EDGE = re.compile(r"(?<!\\)\|")
 _TABLE_RULE = re.compile(r"[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
 
@@ -591,11 +613,11 @@ def _label_line_kind(line: str) -> tuple[str | None, bool]:
 
 # "密码改成x", "密码 x", "token是x", "Password - x", "Password for wifi: x", "password is x".
 _SENTENCE_LABEL = re.compile(
-    rf"""(?:(?:(?<!忘记)(?:{_LABELS_PASSWORD})|{_LABELS_TOKEN}
+    rf"""(?:(?:(?<!忘记)(?:{_LABELS_PASSWORD})|{_LABELS_TOKEN}|{_LABELS_CODE}
         |(?<![A-Za-z0-9])(?i:token|api[ ]?key|pwd)(?=[是为為]))
         [ \t]*(?:(?:改成|改为|改為|设为|設為|设成|设置为|设置成|换成|更新为|就是|如下|是|为|為)
         [ \t]*[:：]?|[-=]>|→|[-–—]+[ ]?)?
-    |(?<![A-Za-z0-9])(?i:passwords?|passwd|passphrase|passcode|pwd|pw|token|api[ _-]?key|secret)
+    |(?<![A-Za-z0-9])(?i:passwords?|passwd|passphrase|passcode|pwd|pw|token|api[ _-]?key|secret|(?:verification|recovery|backup)[ ]codes?)
         (?:(?:[ ]\d{{1,2}}|[ ](?:for|to|of|on|at)[ ][^\n:：=|]{{1,40}}?)[ ]*[:：=]
         |(?:[ ](?:for|to|of|on|at)[ ][^\n:：=|]{{1,40}}?)?
             (?:(?:[ ](?:is|was))?[ ](?:set|changed)[ ]to|[ ](?:is|was)(?:[ ]now)?|[ ]*(?:[-=]>|→)|[ ][-–—][ ])[:：]?)

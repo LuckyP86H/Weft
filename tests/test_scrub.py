@@ -885,3 +885,91 @@ def test_figures_of_speech_with_the_word_password_are_kept(text):
 def test_a_real_password_label_next_to_such_a_phrase_still_counts(text):
     """The phrase alone is no excuse once something typed follows."""
     assert "[REDACTED:credential]" in scrub(text).scrubbed_text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # More providers whose token shape names itself.
+        ("bot 123456789:" + fake("AAE", 32) + " end", "bot [REDACTED:credential] end"),
+        (fake("SG.", 22) + "." + fake("", 43), "[REDACTED:credential]"),
+        (fake("lin_api_", 32), "[REDACTED:credential]"),
+        (fake("sbp_", 40), "[REDACTED:credential]"),
+        ("shpat_" + "0123456789abcdef" * 2, "[REDACTED:credential]"),
+        ("SK" + "0123456789abcdef" * 2, "[REDACTED:credential]"),
+        (
+            "https://discord.com/api/webhooks/123456789012345678/" + fake("", 40),
+            "https://[REDACTED:credential]",
+        ),
+        ("AGE-SECRET-KEY-1" + "Q" * 58, "[REDACTED:credential]"),
+        # Full-width letters are the same label or token to a reader.
+        ("ｐａｓｓｗｏｒｄ：ｈｕｎｔｅｒ２Ｘｑ９", "[REDACTED:credential]"),
+        ("ｓｋ－" + fake("", 16), "[REDACTED:credential]"),
+        # Headers: the scheme or the cookie name says what the value is.
+        ("Authorization: Token abcdefgh12345678", "Authorization: Token [REDACTED:credential]"),
+        ("Authorization: ApiKey abcdefgh12345678", "Authorization: ApiKey [REDACTED:credential]"),
+        (
+            'Authorization: Digest username="bob", response="0123456789abcdef0123"',
+            'Authorization: Digest username="bob", response="[REDACTED:credential]"',
+        ),
+        (
+            "Cookie: theme=dark; sessionid=abcdefgh12345678; lang=en",
+            "Cookie: theme=dark; sessionid=[REDACTED:credential]; lang=en",
+        ),
+        (
+            "Set-Cookie: connect.sid=abcdefgh12345678; HttpOnly",
+            "Set-Cookie: connect.sid=[REDACTED:credential]; HttpOnly",
+        ),
+        # Command lines and QR codes name their secret too.
+        ("tool --password hunter2Xq9 --verbose", "tool --password [REDACTED:credential] --verbose"),
+        ("tool --token=abcdefgh12345678", "tool --token=[REDACTED:credential]"),
+        (
+            "curl -u admin:hunter2Xq9 https://example.com",
+            "curl -u admin:[REDACTED:credential] https://example.com",
+        ),
+        ("sshpass -p hunter2Xq9 ssh host", "sshpass -p [REDACTED:credential] ssh host"),
+        ("WIFI:T:WPA;S:Home;P:hunter2Xq9;;", "WIFI:T:WPA;S:Home;P:[REDACTED:credential];;"),
+        (
+            "machine example.com login bob password hunter2Xq9",
+            "machine example.com login bob password [REDACTED:credential]",
+        ),
+        # One-time and recovery codes are plain digits under a strong label.
+        ("verification code: 123456", "[REDACTED:credential]"),
+        ("验证码：123456", "[REDACTED:credential]"),
+        ("验证码是123456", "验证码是[REDACTED:credential]"),
+        ("otp: 123456", "[REDACTED:credential]"),
+        ("backup code: abcd1234efgh", "[REDACTED:credential]"),
+        ("PIN: 1234", "[REDACTED:credential]"),
+        ("wifi_passcode: sunflower", "[REDACTED:credential]"),
+        # An IBAN carries its own check digits, like a card number.
+        ("IBAN DE89370400440532013000 end", "IBAN [REDACTED:id_number] end"),
+        ("DE89 3704 0044 0532 0130 00", "[REDACTED:id_number]"),
+        ("GB29 NWBK 6016 1331 9268 19", "[REDACTED:id_number]"),
+    ],
+)  # fmt: skip
+def test_more_secret_shapes_are_redacted(text, expected):
+    """Formats and surroundings that used to pass through are caught."""
+    assert scrub(text).scrubbed_text == expected
+    assert scrub(expected).scrubbed_text == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cookie: theme=dark; lang=en",
+        "Cookie: consider=darkmode",
+        "tool --password --verbose",
+        "sudo -u admin ls",
+        "验证码：请勿告诉他人",
+        "pin: 12",
+        "bowling pin: strike",
+        "passcode: sunflower",
+        "code: 123456",
+        "DE89370400440532013001",  # check digits wrong
+        "XX89 3704 0044 0532 0130 00",  # no such country
+        "order DE89 3704 0044",
+    ],
+)
+def test_lookalikes_of_the_new_shapes_are_kept(text):
+    """The new rules still need their evidence."""
+    assert scrub(text).scrubbed_text == text
