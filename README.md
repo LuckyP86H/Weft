@@ -29,10 +29,11 @@ Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note 
 
 - Without a label, only formats Weft knows are recognised: logins in URLs, JWT, private keys, and tokens from OpenAI-style `sk-`, GitHub, GitLab, Slack, AWS, Google, Stripe, Hugging Face, npm, Telegram, SendGrid, Linear, Supabase, Shopify, Twilio and age, plus Discord webhook URLs. A header (`Authorization: Token ...`, a session cookie), a command-line flag (`--password ...`, `curl -u user:pw`, `sshpass -p ...`), a Wi-Fi QR code and a `.netrc` line also name their secret. A bare password, a signed URL or another provider's token goes through.
 - A URL password with a raw `/` can leave a part behind (`user:p@ss/word@host`), or be missed when it starts with a few digits and a `/`.
-- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, plain-word passwords in a table, a list or a sentence (`my password is sunflower`; `sunflower7` is caught) or after a flag and a space (`--password sunflower`; `--password=sunflower` is caught), a password under a label with no colon or heading mark, a plain-word `passcode:` or `PIN:` (digits under either are redacted, as are one-time and recovery codes under their labels), HTML tables and CSV, YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
+- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, plain-word passwords in a table, a list or a sentence (`my password is sunflower`; `sunflower7` is caught) or after a flag and a space (`--password sunflower`; `--password=<redacted>` is caught), a password under a label with no colon or heading mark, `passcode:` and `PIN:`, HTML tables and CSV, YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
 - Phone numbers are recognised by structure. A 10-digit number after a word such as `order`, `booking`, `Meeting ID` or `订单` is kept, and so is `123 456 7890` with no word such as `phone` in front. Chinese ID, payment card and IBAN numbers are redacted when their check digit is right; other ID, passport and account numbers are kept.
-- Search matches the raw note, so a redacted value can be probed; a snippet of a multi-line secret can show part of it.
-- A symlinked note that points outside the vault is read by search and link suggestions.
+- Search, link suggestions and hubs see only scrubbed text, but that is only as good as the rules: a secret no rule recognises is still shown.
+- Notes in an encoding other than UTF-8 may hide a label such as `密码` from the rules.
+- Some notes are left out. A note whose path looks like it holds a secret, an email address or a phone number is withheld, and `weft_vault_info` counts it. Hidden folders, symlinks, files over 2 MiB and files that can't be read as text are skipped.
 - Some ordinary text is redacted by mistake (numbers shaped like a phone number, such as `call 1700000000`, some code or prose after words like `token:`, and most Chinese text of four or more characters after `密码：`, because it could be the password; clear notes such as `密码：请联系管理员` are kept). Run `weft_scrub` first on a text that matters: it shows the result and writes nothing.
 - Handles such as `@name@mastodon.social` and addresses ending in `.local`, `.lan` or `.internal` are not treated as email.
 - When something is redacted, the rest of the text stays as it was, except that Windows line endings become plain ones, zero-width characters are dropped and full-width letters become ASCII ones.
@@ -61,6 +62,8 @@ Weft has no built-in vault path. At startup it takes the first of:
 3. the saved setting from `weft config set-vault` (`~/.config/weft/config.json`)
 
 If none is set it refuses to start and tells you how to fix it. On a new laptop, just run `weft config detect` and `set-vault` again.
+
+Search and link suggestions scrub each note they use on every call. A search for a word that is in 500 notes takes about 2 seconds; a rare word is near instant.
 
 ### Try it in the MCP Inspector
 
@@ -166,4 +169,4 @@ uv run pylint $(git ls-files '*.py')
 
 CI runs both. [AGENTS.md](AGENTS.md) has the rules for coding agents working on this repo.
 
-Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `scrub`/`capture`/`search`/`links` are the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.
+Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `scrub`/`capture`/`search`/`links` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.

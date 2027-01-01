@@ -19,21 +19,24 @@ Chinese and Japanese have no spaces between words, so a CJK run is split into
 overlapping two-character terms (知识管理 -> 知识, 识管, 管理), the usual
 dictionary-free approach.
 
-Both sides are scrubbed before tokenizing, because ``matched_terms`` goes back
-to the agent: without it, two notes that mention ``bob@acme.com`` would return
-``bob``, ``acme`` and ``com``. The resulting markers like ``[REDACTED:email]``
-are then dropped: every scrubbed note has them, so they say nothing about topic.
+Both sides are scrubbed before tokenizing (notes by ``weft.reading``), because
+``matched_terms`` goes back to the agent: without it, two notes that mention
+``bob@acme.com`` would return ``bob``, ``acme`` and ``com``. The resulting markers
+like ``[REDACTED:email]`` are then dropped: every scrubbed note has them, so
+they say nothing about topic.
 """
 
 from __future__ import annotations
 
 import math
+from collections import Counter
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from weft.reading import REDACTION_MARKER, body_start, read_note, read_notes
 from weft.scrub import scrub
-from weft.vault import Vault, VaultError
+from weft.vault import Vault
 
 DEFAULT_LIMIT = 10
 MAX_MATCHED_TERMS = 10
@@ -41,11 +44,9 @@ MAX_MATCHED_TERMS = 10
 _CJK = "\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff"
 _WORD = re.compile(rf"[^\W_{_CJK}]{{3,}}")
 _CJK_RUN = re.compile(rf"[{_CJK}]+")
-_REDACTION_MARKER = re.compile(r"\[REDACTED:\w+\]")
 # [[Note]], [[folder/Note|alias]], [[Note#heading]]: the target is the part
 # before |, # or ^, and Obsidian matches it by file name.
 _WIKILINK = re.compile(r"\[\[([^\]|#^]+)")
-_FRONTMATTER = re.compile(r"\A---\n.*?\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 
 # Common English words that would make every note look related to every other.
 STOPWORDS = frozenset(
@@ -68,10 +69,6 @@ STOPWORDS = frozenset(
 CJK_STOPCHARS = frozenset("的了是在和与及之也就都而我你他她它们这那个一不有")
 
 
-class NoteNotFoundError(VaultError):
-    """``note_path`` does not name a markdown note inside the vault."""
-
-
 @dataclass(frozen=True)
 class LinkSuggestion:
     """One candidate note to link to, with why it was suggested."""
@@ -83,7 +80,7 @@ class LinkSuggestion:
 
 def strip_frontmatter(text: str) -> str:
     """Drop a leading YAML frontmatter block, which is metadata, not content."""
-    return _FRONTMATTER.sub("", text, count=1)
+    return text[body_start(text) :]
 
 
 def _cjk_bigrams(run: str) -> set[str]:
@@ -92,12 +89,11 @@ def _cjk_bigrams(run: str) -> set[str]:
     return {p for p in pairs if not CJK_STOPCHARS.intersection(p)}
 
 
-def tokenize(text: str) -> set[str]:
+def tokenize(scrubbed: str) -> set[str]:
     """Distinct terms: lowercase words of 3+ letters/digits (stopwords removed)
-    plus CJK bigrams. Sensitive spans are scrubbed first, so no term can be a
+    plus CJK bigrams. The text must be scrubbed already, so no term can be a
     piece of a secret; frontmatter and scrubber markers are ignored."""
-    body = scrub(strip_frontmatter(text)).scrubbed_text
-    body = _REDACTION_MARKER.sub(" ", body).casefold()
+    body = REDACTION_MARKER.sub(" ", strip_frontmatter(scrubbed)).casefold()
     terms = {w for w in _WORD.findall(body) if w not in STOPWORDS}
     for run in _CJK_RUN.findall(body):
         terms |= _cjk_bigrams(run)
@@ -118,6 +114,13 @@ def idf(doc_freq: int, n_docs: int) -> float:
     return math.log((n_docs - doc_freq + 0.5) / (doc_freq + 0.5) + 1)
 
 
+def _candidate(vault: Vault, path: Path, stems: Counter) -> str:
+    """``[[stem]]``, or ``[[folder/stem]]`` when another note shares the stem."""
+    if stems[path.stem] == 1:
+        return f"[[{path.stem}]]"
+    return f"[[{path.relative_to(vault.root).with_suffix('').as_posix()}]]"
+
+
 def suggest_links(
     vault: Vault,
     *,
@@ -129,17 +132,18 @@ def suggest_links(
 
     Give exactly one of ``note_path`` (vault-relative; that note is excluded
     from its own suggestions) or ``text``. Candidates are ``[[stem]]``
-    wikilinks, since Obsidian resolves links by file name.
+    wikilinks, since Obsidian resolves links by file name. When two notes
+    share a stem, the candidate carries its folder (``[[folder/stem]]``), so
+    the link the agent inserts points at the note that was ranked, not at
+    whichever namesake Obsidian would have picked.
     """
     if (note_path is None) == (text is None):
         raise ValueError("Give exactly one of note_path or text.")
     source = None
     if note_path is not None:
-        source = vault.resolve(note_path)
-        if source.suffix != ".md" or not source.is_file():
-            raise NoteNotFoundError(f"No markdown note at: {note_path}")
-        text = source.read_text(encoding="utf-8", errors="replace")
-    text = text or ""
+        source, text = read_note(vault, note_path)
+    else:
+        text = scrub(text or "").scrubbed_text
     terms = tokenize(text)
     if not terms or limit < 1:
         return []
@@ -147,13 +151,12 @@ def suggest_links(
     # Read every note once: document frequencies need the whole vault.
     # Not cached yet: this re-reads, re-scrubs and re-tokenizes every call.
     # Fine at hundreds of notes; if it gets slow, cache terms by (path, mtime).
-    notes = {
-        path: tokenize(path.read_text(encoding="utf-8", errors="replace"))
-        for path in vault.iter_notes()
+    notes = {path: tokenize(note_text) for path, note_text in read_notes(vault)}
+    weight = {
+        t: idf(sum(t in note_terms for note_terms in notes.values()), len(notes)) for t in terms
     }
-    doc_freq = {t: sum(t in note_terms for note_terms in notes.values()) for t in terms}
-    weight = {t: idf(doc_freq[t], len(notes)) for t in terms}
     already_linked = linked_notes(text)
+    stems = Counter(path.stem for path in notes)
 
     suggestions = []
     for path, note_terms in notes.items():
@@ -163,7 +166,7 @@ def suggest_links(
             ranked = sorted(shared, key=lambda t: (-weight[t], t))
             suggestions.append(
                 LinkSuggestion(
-                    candidate=f"[[{path.stem}]]",
+                    candidate=_candidate(vault, path, stems),
                     score=round(sum(weight[t] for t in shared), 3),
                     matched_terms=ranked[:MAX_MATCHED_TERMS],
                 )

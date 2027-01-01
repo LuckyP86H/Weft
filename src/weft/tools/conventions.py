@@ -14,8 +14,9 @@ the agent and on to its model provider.
 from __future__ import annotations
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ResourceError
 
-from weft.scrub import scrub
+from weft.reading import read_conventions
 from weft.vault import CONVENTIONS_FILE, Vault
 
 CONVENTIONS_URI = "weft://conventions"
@@ -23,8 +24,7 @@ CONVENTIONS_URI = "weft://conventions"
 
 def register(mcp: MCPServer, vault: Vault) -> None:
     """Register the conventions resource on ``mcp`` if the vault has an AGENTS.md."""
-    path = vault.conventions_path
-    if path is None:
+    if vault.conventions_path is None:
         return
 
     @mcp.resource(
@@ -39,4 +39,7 @@ def register(mcp: MCPServer, vault: Vault) -> None:
     )
     def vault_conventions() -> str:
         # Read fresh on every request, so edits show up without a restart.
-        return scrub(path.read_text(encoding="utf-8", errors="replace")).scrubbed_text
+        text = read_conventions(vault)
+        if text is None:
+            raise ResourceError(f"{CONVENTIONS_FILE} is gone, unreadable or too large.")
+        return text

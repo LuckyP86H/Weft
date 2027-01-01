@@ -11,9 +11,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-# Obsidian's own bookkeeping and common tool folders: never user notes.
-_SKIPPED_DIRS = {".obsidian", ".trash", ".git"}
-
 # A vault-root file of rules for AI agents (frontmatter schema, folders,
 # hubs). Weft does not interpret it; it hands it to the agent.
 CONVENTIONS_FILE = "AGENTS.md"
@@ -56,6 +53,40 @@ class Vault:
             raise PathEscapeError(f"Path escapes the vault: {relative}")
         return candidate
 
+    def _is_visible(self, path: Path) -> bool:
+        """True for a path inside the vault with no dot file or folder in it.
+
+        Dot folders are Obsidian's and other tools' own (``.obsidian``,
+        ``.trash``, ``.git``), never user notes; Obsidian hides them too.
+        ``..`` is refused by the same test: no vault-relative path needs it.
+        """
+        return path.is_relative_to(self.root) and not any(
+            part.startswith(".") for part in path.relative_to(self.root).parts
+        )
+
+    def locate(self, relative: str | Path) -> Path | None:
+        """The real path of a visible file, or None for anything else.
+
+        Both the path as given and the file it leads to must be visible, so a
+        symlink can't reach outside the vault or into a hidden folder.
+        """
+        given = self.root / relative
+        try:
+            real = given.resolve()
+            if self._is_visible(given) and self._is_visible(real) and real.is_file():
+                return real
+        except (OSError, ValueError):
+            pass  # not a usable path at all, such as one with a NUL in it
+        return None
+
+    def _target_dir(self, directory: str) -> Path:
+        """The folder to write into. A link into a hidden folder is refused:
+        a note there could never be found again."""
+        target = self.resolve(directory)
+        if not self._is_visible(target):
+            raise PathEscapeError("The inbox folder leads into a hidden folder")
+        return target
+
     def _candidate_names(self, filename: str) -> Iterator[str]:
         """Yield ``filename``, then ``-2``, ``-3``, ... variants of its stem."""
         if Path(filename).name != filename:
@@ -70,7 +101,7 @@ class Vault:
 
         A preview only: another writer may take the name before a real write.
         """
-        target_dir = self.resolve(directory)
+        target_dir = self._target_dir(directory)
         for name in self._candidate_names(filename):
             if not (target_dir / name).exists():
                 return target_dir / name
@@ -82,7 +113,7 @@ class Vault:
         On a name collision, ``-2``, ``-3``, ... is appended to the stem.
         Creation uses exclusive mode, so two writers cannot pick the same name.
         """
-        target_dir = self.resolve(directory)
+        target_dir = self._target_dir(directory)
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in self._candidate_names(filename):
             path = target_dir / name
@@ -95,12 +126,17 @@ class Vault:
         raise VaultError(f"Could not find a free name for {filename}")
 
     def iter_notes(self) -> Iterator[Path]:
-        """Yield every markdown note, skipping Obsidian/tool folders and hidden dirs."""
-        for path in sorted(self.root.rglob("*.md")):
-            parts = path.relative_to(self.root).parts[:-1]
-            if any(p in _SKIPPED_DIRS or p.startswith(".") for p in parts):
-                continue
-            if path.is_file():
+        """Yield every markdown note once, in path order, skipping hidden ones.
+
+        Symlinks are never listed: the target is either a note that is listed
+        under its own path, or something Weft must not read.
+        """
+        found: list[Path] = []
+        for folder, subfolders, files in self.root.walk():
+            subfolders[:] = [name for name in subfolders if not name.startswith(".")]
+            found += [folder / name for name in files if name.lower().endswith(".md")]
+        for path in sorted(found):
+            if self.locate(path) == path:
                 yield path
 
     @property
@@ -110,15 +146,18 @@ class Vault:
 
     @property
     def conventions_path(self) -> Path | None:
-        """The vault's ``AGENTS.md``, if it has one."""
-        path = self.root / CONVENTIONS_FILE
-        return path if path.is_file() else None
+        """The vault's ``AGENTS.md``, if it has one that Weft may read."""
+        return self.locate(CONVENTIONS_FILE)
 
-    def info(self) -> VaultInfo:
-        """Summarize the vault: path, Obsidian check, note count, conventions file."""
+    def info(self, note_count: int | None = None) -> VaultInfo:
+        """Summarize the vault: path, Obsidian check, note count, conventions file.
+
+        ``note_count`` may be passed by a caller that has just counted the
+        notes itself, so the vault is not walked twice for one answer.
+        """
         return VaultInfo(
             root=str(self.root),
             is_obsidian_vault=self.is_obsidian_vault,
-            note_count=sum(1 for _ in self.iter_notes()),
+            note_count=sum(1 for _ in self.iter_notes()) if note_count is None else note_count,
             conventions_file=CONVENTIONS_FILE if self.conventions_path else None,
         )

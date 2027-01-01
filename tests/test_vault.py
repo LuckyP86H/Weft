@@ -30,6 +30,100 @@ def test_conventions_file_is_found_only_at_the_root(vault_dir):
     assert vault.info().conventions_file == "AGENTS.md"
 
 
+def link_or_skip(link, target):
+    """Create a real symlink, or skip the test where that is not allowed."""
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlinks on this platform")
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        ("notes/out.md", "../outside.md"),
+        ("notes/trash.md", ".trash/old.md"),
+        ("notes/obsidian.md", ".obsidian/plugin-note.md"),
+        ("notes/tool.md", ".tool/cache.md"),
+        ("notes/broken.md", "gone.md"),
+        ("notes/loop.md", "notes/loop.md"),
+        ("notes/alias.md", "top.md"),
+        ("folder", "../outside"),
+        ("trashed", ".trash"),
+    ],
+)
+def test_iter_notes_never_lists_a_symlink(vault_dir, link, target):
+    """A link out of the vault or into a hidden folder is not read, and a link to
+    a visible note does not list that note twice."""
+    (vault_dir.parent / "outside").mkdir()
+    for hidden in ("../outside.md", "../outside/x.md", ".trash/old.md", ".tool/cache.md"):
+        (vault_dir / hidden).parent.mkdir(exist_ok=True)
+        (vault_dir / hidden).write_text("private")
+    link_or_skip(vault_dir / link, vault_dir / target)
+    vault = Vault(vault_dir)
+    assert [p.name for p in vault.iter_notes()] == ["a.md", "b.md", "top.md"]
+    assert vault.info().note_count == 3
+
+
+def test_iter_notes_skips_dot_files_and_dot_folders(vault_dir):
+    """Obsidian does not show dot files (macOS writes ``._note.md``) either."""
+    (vault_dir / "._top.md").write_text("x")
+    (vault_dir / "notes" / ".drafts").mkdir()
+    (vault_dir / "notes" / ".drafts" / "d.md").write_text("x")
+    assert [p.name for p in Vault(vault_dir).iter_notes()] == ["a.md", "b.md", "top.md"]
+
+
+def test_a_vault_inside_a_dot_folder_still_works(tmp_path):
+    """Only folders below the vault root can be hidden, not the ones above it."""
+    root = tmp_path / ".sync" / "vault"
+    root.mkdir(parents=True)
+    (root / "a.md").write_text("x")
+    vault = Vault(root)
+    assert list(vault.iter_notes()) == [vault.root / "a.md"]
+    assert vault.locate("a.md") == vault.root / "a.md"
+
+
+def test_locate_follows_a_link_to_a_visible_note(vault_dir):
+    """A symlink that stays inside the visible vault leads to the real note."""
+    link_or_skip(vault_dir / "alias.md", vault_dir / "notes" / "b.md")
+    vault = Vault(vault_dir)
+    assert vault.locate("alias.md") == vault.root / "notes" / "b.md"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".obsidian/plugin-note.md",
+        ".obsidian/../top.md",
+        "notes/../.obsidian/plugin-note.md",
+        "../MyVault/top.md",
+        "/etc/passwd",
+        "notes",
+        "missing.md",
+        "nul\0.md",
+        "x" * 5000,
+        "hop/top.md",
+        "hop.md",
+    ],
+)
+def test_locate_refuses_hidden_outside_and_unusable_paths(vault_dir, path):
+    """The path as given is checked, and so is the file it leads to."""
+    link_or_skip(vault_dir / "hop", vault_dir / ".obsidian")
+    link_or_skip(vault_dir / "hop.md", vault_dir / ".obsidian" / "plugin-note.md")
+    (vault_dir / ".obsidian" / "top.md").write_text("hidden")
+    assert Vault(vault_dir).locate(path) is None
+
+
+@pytest.mark.parametrize("target", ["../outside.md", ".trash/AGENTS.md"])
+def test_conventions_file_must_not_link_out_of_sight(vault_dir, target):
+    """AGENTS.md is served to the agent, so the same boundary applies to it."""
+    (vault_dir / target).parent.mkdir(exist_ok=True)
+    (vault_dir / target).write_text("private")
+    link_or_skip(vault_dir / "AGENTS.md", vault_dir / target)
+    assert Vault(vault_dir).conventions_path is None
+    assert Vault(vault_dir).info().conventions_file is None
+
+
 def test_plain_folder_is_not_flagged_as_obsidian_vault(tmp_path):
     """A folder without .obsidian is not an Obsidian vault."""
     assert Vault(tmp_path).info().is_obsidian_vault is False
@@ -61,3 +155,17 @@ def test_resolve_rejects_symlink_escape(vault_dir, tmp_path):
     (vault_dir / "link").symlink_to(outside)
     with pytest.raises(PathEscapeError):
         Vault(vault_dir).resolve("link/secret.md")
+
+
+def test_inbox_linked_into_a_hidden_folder_is_refused(vault_dir):
+    """A capture there would be invisible to search and to Obsidian."""
+    try:
+        (vault_dir / "drop").symlink_to(vault_dir / ".obsidian")
+    except OSError:
+        pytest.skip("no symlinks here")
+    vault = Vault(vault_dir)
+    for write in (lambda: vault.create_unique("drop", "a.md", "x"),
+                  lambda: vault.peek_unique("drop", "a.md")):  # fmt: skip
+        with pytest.raises(PathEscapeError):
+            write()
+    assert not (vault_dir / ".obsidian" / "a.md").exists()

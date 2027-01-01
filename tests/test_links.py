@@ -8,14 +8,15 @@ import pytest
 
 from weft.links import (
     MAX_MATCHED_TERMS,
-    NoteNotFoundError,
     idf,
     linked_notes,
     strip_frontmatter,
     suggest_links,
     tokenize,
 )
-from weft.vault import PathEscapeError, Vault
+from weft.reading import NoteNotFoundError
+from weft.scrub import scrub
+from weft.vault import Vault
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def links_vault(vault_dir):
 def test_tokenize(text, expected):
     """Lowercase, 3+ characters, stopwords dropped, underscores split, CJK as
     bigrams minus grammar characters, scrubber markers ignored."""
-    assert tokenize(text) == expected
+    assert tokenize(scrub(text).scrubbed_text) == expected
 
 
 @pytest.mark.parametrize(
@@ -196,14 +197,24 @@ def test_exactly_one_input_required(links_vault, kwargs):
         suggest_links(links_vault, **kwargs)
 
 
-@pytest.mark.parametrize("bad", ["missing.md", "notes", "../readme.txt"])
+@pytest.mark.parametrize(
+    "bad", ["missing.md", "notes", "readme.txt", "../readme.txt", "../../etc/passwd", "a\0.md"]
+)
 def test_note_path_must_be_an_existing_note(links_vault, bad):
-    """note_path must name a markdown file that exists."""
-    with pytest.raises((NoteNotFoundError, PathEscapeError)):
+    """note_path must name a markdown file that exists inside the vault."""
+    with pytest.raises(NoteNotFoundError):
         suggest_links(links_vault, note_path=bad)
 
 
-def test_note_path_cannot_escape_the_vault(links_vault):
-    """The vault boundary applies to note_path too."""
-    with pytest.raises(PathEscapeError):
-        suggest_links(links_vault, note_path="../../etc/passwd")
+def test_duplicate_stems_get_a_folder_qualified_candidate(tmp_path):
+    """Two notes called the same thing must not produce the same [[link]]."""
+    for folder in ("work", "home"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "falcon.md").write_text("falcon kickoff planning", encoding="utf-8")
+    (tmp_path / "unique.md").write_text("falcon kickoff planning", encoding="utf-8")
+    hits = suggest_links(Vault(tmp_path), text="falcon kickoff planning")
+    assert {h.candidate for h in hits} == {
+        "[[work/falcon]]",
+        "[[home/falcon]]",
+        "[[unique]]",
+    }
