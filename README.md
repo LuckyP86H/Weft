@@ -74,7 +74,7 @@ uv run weft audit
 
 It lists text files that already hold something the scrubber recognises — notes, and also a plugin's `data.json`, a canvas board or a stray `.env`, which sync just the same: the file, the category and the line numbers, never the text itself. It changes nothing and is not offered to the agent. A path that looks secret is redacted in the list; add `--show-paths` to see it. Hidden folders such as `.trash` are checked too, because deleted notes still sync. Files it could not read, broken links and links that leave the vault are listed as not checked, and the summary says how many text files were checked. Add `--json` for the same report in a form a script can read. The exit code is 0 when nothing matched and 2 when there is something to look at. An empty list means no rule matched, not that the vault is clean.
 
-Search and link suggestions scrub each note they use on every call. A search for a word that is in 500 notes takes about 2 seconds; a rare word is near instant.
+Scrubbing is the slow part of a search: about 5 ms a note. So Weft keeps the scrubbed text of each note in memory until the file changes. It is never written to disk and is gone when the server stops. With 1,000 notes, the first search for a common word takes about 5 seconds and the next ones about 0.1; link suggestions go from about 5 seconds to 0.3. `uv run python scripts/benchmark.py 1000` measures it on your machine.
 
 ### Try it in the MCP Inspector
 
@@ -167,7 +167,7 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 - **Next: the dogfood week** on a personal-only vault, following [docs/dogfood-week.md](docs/dogfood-week.md).
 - **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that.
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
-- **Later:** a benchmark before any cache, an evaluation of agent behavior, and a review prompt.
+- **Later:** an evaluation of agent behavior, and a review prompt.
 
 [WEFT.md §9](WEFT.md#9-build-order-milestones) maps phases to milestones.
 
@@ -180,4 +180,4 @@ uv run pylint $(git ls-files '*.py')
 
 CI runs both. [AGENTS.md](AGENTS.md) has the rules for coding agents working on this repo.
 
-Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `scrub`/`capture`/`search`/`links`/`audit` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.
+Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `cache` keeps that scrubbed text in memory, `scrub`/`capture`/`search`/`links`/`audit` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.

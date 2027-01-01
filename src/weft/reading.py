@@ -10,6 +10,8 @@ private key, or a password written on the line after its label.
 Names count as text too. A note whose vault-relative path the scrubber would
 change is *withheld*: it is left out of every result and only counted.
 
+Scrubbed text is kept in memory (``weft.cache``) until the file changes.
+
 One bad file must not break a call, so unreadable, binary and oversized files
 are skipped. Plain Python over ``Vault``, with no ``mcp`` import.
 """
@@ -21,8 +23,10 @@ import re
 import stat
 import unicodedata
 from collections.abc import Iterator, Sequence
+from functools import lru_cache
 from pathlib import Path
 
+from weft.cache import ScrubbedNotes
 from weft.scrub import normalise, scrub
 from weft.vault import Vault, VaultError
 
@@ -44,6 +48,7 @@ _WIKILINK = re.compile(r"\[\[([^\]|#^]+)[^\]]*\]\]")
 PAGE_CHARS = 10_000
 _MAX_NAMESAKES_SHOWN = 5
 _FRONTMATTER = re.compile(r"\A\ufeff?---\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+_CACHE = ScrubbedNotes()
 
 
 class NoteNotFoundError(VaultError):
@@ -92,7 +97,11 @@ def scrub_path(shown: str) -> str:
 
 def _is_withheld(vault: Vault, path: Path) -> bool:
     """True when showing this note's path or ``[[name]]`` could show a secret."""
-    shown = path.relative_to(vault.root).as_posix()
+    return _is_sensitive_path(path.relative_to(vault.root).as_posix())
+
+
+@lru_cache(maxsize=50_000)
+def _is_sensitive_path(shown: str) -> bool:
     # A badly encoded file name is not valid text, so it can't be sent at all.
     return scrub_path(shown) != shown or any("\ud800" <= ch <= "\udfff" for ch in shown)
 
@@ -115,8 +124,8 @@ def note_counts(vault: Vault) -> tuple[int, int]:
     return total, withheld
 
 
-def _read_raw(path: Path) -> str:
-    """The whole file as text, or ``ReadError`` when it can't be used.
+def _read_raw(path: Path) -> tuple[str, os.stat_result]:
+    """The whole file as text and its status when opened, or ``ReadError`` when it can't be used.
 
     The file is opened without following a link and read with a hard cap, so
     a note swapped for a symlink or a huge file between being listed and
@@ -129,7 +138,8 @@ def _read_raw(path: Path) -> str:
     except OSError:
         raise ReadError("unreadable") from None
     try:
-        if not stat.S_ISREG(os.fstat(handle).st_mode):
+        status = os.fstat(handle)
+        if not stat.S_ISREG(status.st_mode):
             raise ReadError("unreadable")
         chunks = []
         remaining = MAX_NOTE_BYTES + 1
@@ -147,7 +157,7 @@ def _read_raw(path: Path) -> str:
     if "\0" in raw:
         # The scrubber can't recognise anything in it.
         raise ReadError("binary, or not UTF-8")
-    return raw
+    return raw, status
 
 
 def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
@@ -159,16 +169,21 @@ def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
     raw text too. The reverse is not true, so a file that does contain a term
     must still be searched in its scrubbed form. (It does show in the time taken,
     by milliseconds. Reading that needs a client far more precise than an agent.)
+    A note scrubbed before is returned from memory, with or without the term.
     """
+    if (kept := _CACHE.get(path)) is not None:
+        return kept
     try:
-        raw = _read_raw(path)
+        raw, status = _read_raw(path)
     except ReadError:
         return None
     if containing:
         folded = fold(normalise(raw))
         if not any(term in folded for term in containing):
             return None
-    return scrub(raw).scrubbed_text
+    text = scrub(raw).scrubbed_text
+    _CACHE.put(path, status, text)
+    return text
 
 
 def read_notes(vault: Vault, containing: Sequence[str] = ()) -> Iterator[tuple[Path, str]]:
@@ -177,7 +192,9 @@ def read_notes(vault: Vault, containing: Sequence[str] = ()) -> Iterator[tuple[P
     With ``containing``, notes that have none of those terms, neither in the
     text nor in the file name, may be left out.
     """
-    for path in shareable_notes(vault):
+    paths = list(shareable_notes(vault))
+    _CACHE.keep_only(vault.root, set(paths))
+    for path in paths:
         named = any(term in name_key(path.stem) for term in containing)
         text = _read_scrubbed(path, () if named else containing)
         if text is not None:
@@ -259,7 +276,7 @@ def read_for_audit(path: Path) -> tuple[str, str]:
     The one function that hands raw text on. It is for ``weft.audit`` only,
     which reports line numbers to the owner's terminal and is not an MCP tool.
     """
-    raw = normalise(_read_raw(path))
+    raw = normalise(_read_raw(path)[0])
     return raw, scrub(raw).scrubbed_text
 
 

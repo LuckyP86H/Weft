@@ -1,8 +1,8 @@
 """Full-text search over the vault's notes, ranked by term frequency.
 
-Pure Python over ``Vault``: no MCP, no index, no network. Every call reads
-the notes fresh, which is fine at personal-vault scale and means there is no
-cache to go stale.
+Pure Python over ``Vault``: no MCP, no index, no network. Every call goes
+through all the notes; ``reading`` keeps the scrubbed text of unchanged ones in
+memory, so only the first search after a start or an edit pays for scrubbing.
 
 Ranking is deliberately simple and deterministic: a note's score is how many
 times the query terms appear in it (case-insensitive), plus ``NAME_WEIGHT`` for

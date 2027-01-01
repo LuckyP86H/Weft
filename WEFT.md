@@ -154,7 +154,8 @@ in a later layer, or in the agent's judgment).
 - **Errors name the argument, not its value,** and values stay out of the log.
   The one exception is a `note_path` that isn't found, which comes back scrubbed.
 - **Reads go through `reading.py`:** visible notes inside the vault only, whole
-  file, scrubbed.
+  file, scrubbed. The scrubbed text stays in memory until the file changes, so
+  only the first search after a start pays for scrubbing. Raw text is not kept.
 
 ### Command `weft audit` (not a tool)
 - Lists existing text files the scrubber would change (notes, plugin
@@ -254,6 +255,7 @@ weft/
     discovery.py          # read-only: vaults Obsidian already knows about
     vault.py              # safe filesystem boundary (path-escape guard, note listing)
     reading.py            # the one place note text is read: whole file in, scrubbed text out
+    cache.py              # scrubbed notes kept in memory until the file changes; never on disk
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
     cli.py                # `weft serve`, `weft audit`, `weft config show|detect|set-vault|set-inbox`
