@@ -17,14 +17,14 @@ One week of real use on a vault of **personal notes only**. The goal is the defi
 - [ ] `uv run weft config detect` lists the vaults Obsidian knows
 - [ ] `uv run weft config set-vault "/path/to/personal-vault"`
 - [ ] Optional, to share Nexus's inbox: `uv run weft config set-inbox "Inbox & Thoughts"`
-- [ ] `uv run weft config show` prints the right vault and inbox
+- [ ] `uv run weft doctor` shows the right vault and inbox and no PROBLEM line
 - [ ] `uv run weft audit --show-paths` lists nothing you mind Claude being near. Fix or move what it finds, then run it again. It checks text files beyond notes too (a plugin's `data.json`, a canvas, a stray `.env`), and the summary says how many it checked — an empty list over a handful of files is not the same as an empty list over the whole vault.
 - [ ] You know which output is safe to paste: plain `weft audit` scrubs paths and never prints matched text, so it can go in an issue. `--show-paths` output is for your eyes only; do not paste it into a chat.
 
 ## 2. Connect a client
 
-- [ ] Claude Code: `claude mcp add --transport stdio --scope user weft -- /absolute/path/to/Weft/.venv/bin/weft serve`
-- [ ] Or Claude Desktop, as in the [README](../README.md#use-it-from-claude-desktop), then restart it
+- [ ] Claude Code: run the `claude mcp add ...` line that `weft doctor` printed
+- [ ] Or Claude Desktop: paste the JSON it printed, as in the [README](../README.md#use-it-from-claude-desktop), then restart it
 - [ ] The first call is `weft_vault_info`, and `root` is the personal vault. If `notes_withheld` is above 0, `weft audit --show-paths` shows which file names caused it.
 
 File access or another vault tool you give Claude does not go through Weft, so nothing scrubs it.
@@ -70,7 +70,7 @@ Tips for search: use a few distinctive words with spaces between them (`膝盖 �
 
 ## 5. Done when
 
-- [ ] 10 or more captures, on 4 or more days, 3 or more of them in Chinese
+- [ ] 10 or more captures, on 4 or more days, 3 or more of them in Chinese (`weft doctor` counts them)
 - [ ] Search answered 2 real questions. Which ones?
 - [ ] `weft_suggest_links` gave 1 connection you hadn't thought of. Which one?
 - [ ] No fake secret from the smoke test showed up in a file Weft wrote or in a tool result, and `weft audit` lists none of the notes Weft captured, or only for text you looked at and know is harmless

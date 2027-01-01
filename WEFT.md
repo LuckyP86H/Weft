@@ -173,6 +173,13 @@ in a later layer, or in the agent's judgment).
   edits nothing, because Weft never edits existing notes. It is a terminal
   command because an agent has no use for a map of where secrets live.
 
+### Command `weft doctor` (not a tool)
+- Checks what a client would run into: the Python version, the vault, the inbox
+  (without writing to it), withheld notes, and settings that only this terminal
+  has. Then it prints the command and JSON to paste into Claude Code and Claude
+  Desktop, and counts the captures (notes, days, in Chinese), which is what the
+  definition of done in §9 asks for. Exit code 1 when something must be fixed.
+
 ### Resource `weft://conventions`
 - **What:** the vault's own `AGENTS.md` (frontmatter fields, folders, hubs),
   scrubbed, offered only when the vault has one. The server instructions tell
@@ -267,7 +274,7 @@ weft/
     cache.py              # scrubbed notes kept in memory until the file changes; never on disk
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
-    cli.py                # `weft serve`, `weft audit`, `weft config show|detect|set-vault|set-inbox`
+    cli.py                # `weft serve`, `weft audit`, `weft doctor`, `weft config show|detect|set-vault|set-inbox`
     scrub.py              # (milestone 1) hygiene layer, pure functions; the one entry point
     scrub_labels.py       #   secrets found by their label: password: x, tables, headings
     scrub_numbers.py      #   phone, ID card and payment card numbers
@@ -275,6 +282,7 @@ weft/
     search.py             # (milestone 3) term-frequency search, pure functions
     recent.py             # notes by date, and how many of them Weft captured
     links.py              # (milestone 4) token-overlap link suggestions, pure functions
+    doctor.py             # is the setup right, and what to paste into a client
     audit.py              # which existing notes hold something secret-looking, for the owner
   tests/                  # one file per layer; test_cli_stdio.py runs the real server
 ```
@@ -324,7 +332,7 @@ Planning talks in phases. This is how they map to the milestones:
 | 1 | 0, the foundation | done |
 | 2 | 1-2, `weft_scrub` and `weft_capture` | done |
 | 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done |
-| 3.5 | scrubbing and read fixes, strict input, `weft audit`; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
+| 3.5 | scrubbing and read fixes, strict input, `weft audit`; plus `weft_read_note`, `weft_recent` and `weft doctor`, which the week needs; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
 | 4 | excluded folders and `redact_terms` (6), during the dogfood week; work notes only after both | later |
 | 5 | shaped by the dogfood week: a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
 

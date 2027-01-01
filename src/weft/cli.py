@@ -1,4 +1,4 @@
-"""Command line entry point: ``weft serve`` and ``weft config ...``.
+"""Command line entry point: ``weft serve``, ``audit``, ``doctor`` and ``config ...``.
 
 The only layer that reads the real environment, prints to a terminal, or
 exits the process. Everything below it takes plain arguments.
@@ -24,6 +24,7 @@ from weft.config import (
     user_config_path,
 )
 from weft.discovery import detect_vaults, obsidian_registry_path
+from weft.doctor import OK, PROBLEM, client_setup, run_checks, server_command
 from weft.reading import scrub_path
 from weft.server import build_server
 from weft.vault import Vault
@@ -49,6 +50,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print the report as JSON, for a script or a weekly check",
     )
 
+    sub.add_parser(
+        "doctor", help="check the setup and print what to paste into a Claude app (changes nothing)"
+    )
+
     config = sub.add_parser("config", help="inspect or change Weft's settings")
     config_sub = config.add_subparsers(dest="config_command", required=True)
     config_sub.add_parser("show", help="print the resolved vault and where it came from")
@@ -70,6 +75,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _serve(args.vault)
         if args.command == "audit":
             return _audit(args.vault, show_paths=args.show_paths, as_json=args.json)
+        if args.command == "doctor":
+            return _doctor()
         return _config(args)
     except ConfigError as exc:
         print(f"weft: {exc}", file=sys.stderr)
@@ -126,6 +133,20 @@ def _audit(cli_vault: str | None, *, show_paths: bool, as_json: bool = False) ->
         file=sys.stderr,
     )
     return 2 if findings else 0
+
+
+def _doctor() -> int:
+    """Print the checks. Exit code 0: Weft can serve, 1: something must be fixed first."""
+    sys.stdout.reconfigure(errors="backslashreplace")
+    problems = 0
+    for check in run_checks(os.environ, user_config_path(must_exist=True)):
+        problems += check.status == PROBLEM
+        label = "ok" if check.status == OK else check.status.upper()
+        print(f"{label:8} {check.text}")
+    if problems:
+        return 1
+    print(f"\nTo connect a client:\n{client_setup(server_command())}")
+    return 0
 
 
 def _config(args: argparse.Namespace) -> int:

@@ -33,7 +33,7 @@ Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note 
 - A URL password with a raw `/` can leave a part behind (`user:p@ss/word@host`), or be missed when it starts with a few digits and a `/`.
 - `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, plain-word passwords in a table, a list or a sentence (`my password is sunflower`; `sunflower7` is caught) or after a flag and a space (`--password sunflower`; `--password=sunflower` is caught), a password under a label with no colon or heading mark, a plain-word `passcode:` or `PIN:` (digits under either are redacted, as are one-time and recovery codes under their labels), HTML tables and CSV, YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
 - Phone numbers are recognised by structure. A 10-digit number after a word such as `order`, `booking`, `Meeting ID` or `订单` is kept, and so is `123 456 7890` with no word such as `phone` in front. Chinese ID, payment card and IBAN numbers are redacted when their check digit is right; other ID, passport and account numbers are kept.
-- Search, link suggestions and hubs see only scrubbed text, but that is only as good as the rules: a secret no rule recognises is still shown.
+- Search, link suggestions and `weft_read_note` give the agent, and so its model provider, scrubbed text only. That is only as good as the rules: a secret no rule recognises is still shown, and `weft_read_note` shows the whole note, not two lines of it.
 - Notes in an encoding other than UTF-8 may hide a label such as `密码` from the rules.
 - Some notes are left out. A note whose path looks like it holds a secret, an email address or a phone number is withheld, and `weft_vault_info` counts it. Hidden folders, symlinks, files over 2 MiB and files that can't be read as text are skipped.
 - Some ordinary text is redacted by mistake (numbers shaped like a phone number, such as `call 1700000000`, some code or prose after words like `token:`, and most Chinese text of four or more characters after `密码：`, because it could be the password; clear notes such as `密码：请联系管理员` are kept). Run `weft_scrub` first on a text that matters: it shows the result and writes nothing.
@@ -53,7 +53,10 @@ uv run weft config detect                  # vaults Obsidian knows about on this
 uv run weft config set-vault "/path/to/vault"
 uv run weft config set-inbox "Inbox & Thoughts"   # optional: where captures go (default: inbox)
 uv run weft config show
+uv run weft doctor                         # checks all of it, prints what to paste into Claude
 ```
+
+`weft doctor` says what is wrong and what to do about it, or prints the exact command and JSON that connect Claude Code and Claude Desktop. It also counts your captures. It changes nothing.
 
 ### Where is my vault?
 
@@ -164,7 +167,7 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 
 ## Roadmap
 
-- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above, plus the Phase 3.5 privacy work: more secret formats, one scrubbed read path, strict input and `weft audit`.
+- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above, plus the Phase 3.5 privacy work: more secret formats, one scrubbed read path, strict input and `weft audit`. Since then: `weft_read_note`, `weft_recent`, search by file name, `weft doctor`, and scrubbed notes kept in memory so that repeated searches are fast.
 - **Next: the dogfood week** on a personal-only vault, following [docs/dogfood-week.md](docs/dogfood-week.md).
 - **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that.
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
@@ -181,4 +184,4 @@ uv run pylint $(git ls-files '*.py')
 
 CI runs both. [AGENTS.md](AGENTS.md) has the rules for coding agents working on this repo.
 
-Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `cache` keeps that scrubbed text in memory, `scrub`/`capture`/`search`/`recent`/`links`/`audit` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.
+Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `cache` keeps that scrubbed text in memory, `scrub`/`capture`/`search`/`recent`/`links`/`audit`/`doctor` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.
