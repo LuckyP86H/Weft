@@ -29,7 +29,7 @@ Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note 
 
 - Without a label, only formats Weft knows are recognised: logins in URLs, JWT, private keys, and tokens from OpenAI-style `sk-`, GitHub, GitLab, Slack, AWS, Google, Stripe, Hugging Face, npm, Telegram, SendGrid, Linear, Supabase, Shopify, Twilio and age, plus Discord webhook URLs. A header (`Authorization: Token ...`, a session cookie), a command-line flag (`--password ...`, `curl -u user:pw`, `sshpass -p ...`), a Wi-Fi QR code and a `.netrc` line also name their secret. A bare password, a signed URL or another provider's token goes through.
 - A URL password with a raw `/` can leave a part behind (`user:p@ss/word@host`), or be missed when it starts with a few digits and a `/`.
-- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, plain-word passwords in a table, a list or a sentence (`my password is sunflower`; `sunflower7` is caught) or after a flag and a space (`--password sunflower`; `--password=<redacted>` is caught), a password under a label with no colon or heading mark, `passcode:` and `PIN:`, HTML tables and CSV, YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
+- `key: value` secrets are judged by shape, so some are kept: tokens with no digit that read like a word (`secret: apple`, or a token value in Chinese with no digit), passwords under 4 characters after keys like `DB_PASSWORD`, plain-word passwords in a table, a list or a sentence (`my password is sunflower`; `sunflower7` is caught) or after a flag and a space (`--password sunflower`; `--password=sunflower` is caught), a password under a label with no colon or heading mark, a plain-word `passcode:` or `PIN:` (digits under either are redacted, as are one-time and recovery codes under their labels), HTML tables and CSV, YAML `name:`/`value:` pairs on two lines, the second line of a YAML block scalar, and the tail of an unquoted multi-word passphrase after its first word (quote it to redact it whole).
 - Phone numbers are recognised by structure. A 10-digit number after a word such as `order`, `booking`, `Meeting ID` or `订单` is kept, and so is `123 456 7890` with no word such as `phone` in front. Chinese ID, payment card and IBAN numbers are redacted when their check digit is right; other ID, passport and account numbers are kept.
 - Search, link suggestions and hubs see only scrubbed text, but that is only as good as the rules: a secret no rule recognises is still shown.
 - Notes in an encoding other than UTF-8 may hide a label such as `密码` from the rules.
@@ -64,6 +64,14 @@ Weft has no built-in vault path. At startup it takes the first of:
 If none is set it refuses to start and tells you how to fix it. On a new laptop, just run `weft config detect` and `set-vault` again.
 
 Weft also refuses to start when `WEFT_CONFIG` names a file that isn't there, when the config file has a key it doesn't know or a setting of the wrong type, when `WEFT_CONFIG` or `WEFT_VAULT` is set but empty, or when the inbox is a hidden folder. Each of these would otherwise be ignored without a word.
+
+### Check what your vault already holds
+
+```sh
+uv run weft audit
+```
+
+It lists text files that already hold something the scrubber recognises — notes, and also a plugin's `data.json`, a canvas board or a stray `.env`, which sync just the same: the file, the category and the line numbers, never the text itself. It changes nothing and is not offered to the agent. A path that looks secret is redacted in the list; add `--show-paths` to see it. Hidden folders such as `.trash` are checked too, because deleted notes still sync. Files it could not read, broken links and links that leave the vault are listed as not checked, and the summary says how many text files were checked. Add `--json` for the same report in a form a script can read. The exit code is 0 when nothing matched and 2 when there is something to look at. An empty list means no rule matched, not that the vault is clean.
 
 Search and link suggestions scrub each note they use on every call. A search for a word that is in 500 notes takes about 2 seconds; a rare word is near instant.
 
@@ -171,4 +179,4 @@ uv run pylint $(git ls-files '*.py')
 
 CI runs both. [AGENTS.md](AGENTS.md) has the rules for coding agents working on this repo.
 
-Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `scrub`/`capture`/`search`/`links` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.
+Layers, one-way dependencies (`cli → server → tools → (vault, domain)`): `config`/`discovery` answer *where*, `vault` is the safe filesystem boundary, `reading` is the one place note text is read (and scrubbed), `scrub`/`capture`/`search`/`links`/`audit` are the rest of the domain code (plain Python), `tools/` are thin MCP adapters (the tools plus the conventions resource), `server.py` is the composition root. Only `server.py` and `tools/` import `mcp`.

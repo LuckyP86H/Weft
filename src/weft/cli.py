@@ -7,11 +7,13 @@ exits the process. Everything below it takes plain arguments.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from weft.audit import audit_report, describe
 from weft.capture import INBOX_DIR
 from weft.config import (
     ConfigError,
@@ -22,6 +24,7 @@ from weft.config import (
     user_config_path,
 )
 from weft.discovery import detect_vaults, obsidian_registry_path
+from weft.reading import scrub_path
 from weft.server import build_server
 from weft.vault import Vault
 
@@ -32,6 +35,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="run the MCP server over stdio")
     serve.add_argument("--vault", help="vault directory (overrides env and config file)")
+
+    audit_parser = sub.add_parser(
+        "audit", help="list notes that already hold something secret-looking (changes nothing)"
+    )
+    audit_parser.add_argument("--vault", help="vault directory (overrides env and config file)")
+    audit_parser.add_argument(
+        "--show-paths", action="store_true", help="print real paths even if they look secret"
+    )
+    audit_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the report as JSON, for a script or a weekly check",
+    )
 
     config = sub.add_parser("config", help="inspect or change Weft's settings")
     config_sub = config.add_subparsers(dest="config_command", required=True)
@@ -52,6 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "serve":
             return _serve(args.vault)
+        if args.command == "audit":
+            return _audit(args.vault, show_paths=args.show_paths, as_json=args.json)
         return _config(args)
     except ConfigError as exc:
         print(f"weft: {exc}", file=sys.stderr)
@@ -69,6 +87,45 @@ def _serve(cli_vault: str | None) -> int:
     )
     build_server(Vault(resolved.path), inbox_dir=inbox_dir).run("stdio")
     return 0
+
+
+def _audit(cli_vault: str | None, *, show_paths: bool, as_json: bool = False) -> int:
+    """Print the findings. Exit code 0: nothing found, 2: something to look at."""
+    vault = Vault(resolve_vault(cli_vault, os.environ, user_config_path(must_exist=True)).path)
+    # A terminal or pipe that can't show every character must not end the report early.
+    sys.stdout.reconfigure(errors="backslashreplace")
+    findings, checked = audit_report(vault)
+    if as_json:
+        # Same rule as the text report: paths are scrubbed unless asked for,
+        # and no matched text ever appears.
+        print(
+            json.dumps(
+                {
+                    "checked": checked,
+                    "files_to_look_at": len(findings),
+                    "findings": [
+                        {
+                            "path": f.path if show_paths else scrub_path(f.path),
+                            "in_name": list(f.in_name),
+                            "lines": {category: list(at) for category, at in f.lines},
+                            "not_read": f.not_read,
+                        }
+                        for f in findings
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        )
+    else:
+        for finding in findings:
+            print(describe(finding, show_path=show_paths))
+    print(
+        f"weft: {len(findings)} file(s) to look at, {checked} text file(s) checked "
+        f"in {vault.root}. Nothing was changed. "
+        "Only text files are checked, and only for patterns Weft knows.",
+        file=sys.stderr,
+    )
+    return 2 if findings else 0
 
 
 def _config(args: argparse.Namespace) -> int:
