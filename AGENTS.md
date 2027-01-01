@@ -20,7 +20,7 @@ CI (`.github/workflows/pylint.yml`, check name `build`) runs `uv sync --locked`,
 ## Rules
 
 1. **Judgment belongs to the agent, deterministic work to the server.** No model calls, no network calls and no fuzzy logic in Weft.
-2. **Every write goes through the scrubber.** No tool may write unscrubbed text to the vault. Everything a tool returns is scrubbed too: snippets, matched terms, the conventions file. Notes whose path the scrubber would change are withheld. Only `reading.py` reads note text.
+2. **Every write goes through the scrubber.** No tool may write unscrubbed text to the vault. Everything a tool returns is scrubbed too: snippets, matched terms, the conventions file. Notes whose path the scrubber would change are withheld. Only `reading.py` reads note text, and `tests/test_canary.py` checks the whole promise end to end; a new tool adds its calls there.
 3. **Weft never edits, moves, renames or deletes an existing note.** `weft_capture` creates new files only, in exclusive mode (`Vault.create_unique`), and removes only a file it just created itself when that write fails. Changing that is a product decision, not a refactor.
 4. **Layering is one-way:** `cli → server → tools → (vault, domain)`. Only `server.py` and `tools/` import `mcp`. Domain modules (`scrub` and its two parts `scrub_labels` and `scrub_numbers`, `reading`, `capture`, `search`, `links`, `audit`) are plain Python and don't import `mcp`.
 5. **Tools are thin.** A module in `tools/` declares the schema the agent sees and delegates. A new tool also updates the tool-list assertion in `tests/test_server.py`.

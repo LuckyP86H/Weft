@@ -268,7 +268,14 @@ Run locally: `uv run weft serve` (stdio JSON-RPC), or without uv:
   MCP Prompts in v0.2)
 - MCP Resources for the notes themselves (v0.1 exposes only the vault's
   AGENTS.md, as `weft://conventions`)
-- Mobile capture shortcut, cloud sync
+- Cloud sync, or hosting Weft on a server. Cloudflare Python Workers could run
+  it, but a Worker can't read a vault on your disk, so the notes would have to
+  be uploaded first, and keeping them local is the point. Weft stays a local
+  stdio server.
+- A mobile capture endpoint. This is the one job a Worker might get, once the
+  local tools are reliable and the need is real: scrub an incoming thought and
+  queue it until the local side collects it. The vault itself never leaves the
+  machine.
 - An Obsidian plugin, for good: Nexus is the in-Obsidian companion (§12)
 - Anything with a network call
 
@@ -291,7 +298,7 @@ Planning talks in phases. This is how they map to the milestones:
 | 1 | 0, the foundation | done |
 | 2 | 1-2, `weft_scrub` and `weft_capture` | done |
 | 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done |
-| 3.5 | scrubbing and read fixes, strict input, `weft audit`; then the dogfood week (5) starts on a personal-only vault | next |
+| 3.5 | scrubbing and read fixes, strict input, `weft audit`; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
 | 4 | excluded folders and `redact_terms` (6), during the dogfood week; work notes only after both | later |
 | 5 | shaped by the dogfood week: `weft_read_note`, a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
 
