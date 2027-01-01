@@ -20,19 +20,22 @@ patching of globals.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 ENV_VAULT = "WEFT_VAULT"
 ENV_CONFIG = "WEFT_CONFIG"
+KNOWN_KEYS = ("vault_path", "inbox_dir")
 
 
 class ConfigError(Exception):
-    """Raised when the vault location is missing or unusable."""
+    """Raised when the settings are missing or unusable."""
 
 
 @dataclass(frozen=True)
@@ -43,11 +46,26 @@ class ResolvedVault:
     source: str  # human-readable origin, e.g. "--vault flag"
 
 
-def user_config_path(env: Mapping[str, str] | None = None) -> Path:
-    """Per-user config file. ``WEFT_CONFIG`` overrides the location."""
+def user_config_path(env: Mapping[str, str] | None = None, *, must_exist: bool = False) -> Path:
+    """Per-user config file. ``WEFT_CONFIG`` overrides the location.
+
+    With ``must_exist`` a file named by ``WEFT_CONFIG`` has to be there: a typo
+    in that path would otherwise drop its settings without a word. The default
+    location may always be absent.
+    """
     env = os.environ if env is None else env
+    if ENV_CONFIG in env and not env[ENV_CONFIG].strip():
+        # Set but empty is a typo, not "use the default": the settings it was
+        # meant to point at would be dropped without a word.
+        raise ConfigError(f"{ENV_CONFIG} is set but empty. Give it a file path, or unset it.")
     if override := env.get(ENV_CONFIG):
-        return Path(override).expanduser()
+        path = Path(override).expanduser()
+        if must_exist and not path.is_file():
+            raise ConfigError(
+                f"{ENV_CONFIG} points at a file that does not exist: {path}\n"
+                "Fix the path, or create the file with: weft config set-vault /path/to/vault"
+            )
+        return path
     if sys.platform == "win32":
         base = Path(env.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     else:
@@ -56,11 +74,35 @@ def user_config_path(env: Mapping[str, str] | None = None) -> Path:
 
 
 def read_user_config(config_path: Path) -> dict:
-    """Return the config file's contents, or ``{}`` if it does not exist."""
+    """Return the settings, or ``{}`` if there is no file. Unknown keys are an error.
+
+    A misspelled ``inbox_dir`` would otherwise file captures in the wrong place.
+    """
+    data = _load(config_path)
+    for key in KNOWN_KEYS:
+        if key in data and not (isinstance(data[key], str) and data[key].strip()):
+            raise ConfigError(
+                f"{config_path}: {key} must be a non-empty string. "
+                "Fix it by hand, or save it again with weft config."
+            )
+    if unknown := [key for key in data if key not in KNOWN_KEYS]:
+        raise ConfigError(
+            f"{config_path} has an unknown key: {', '.join(map(repr, unknown))}. "
+            f"Known keys: {', '.join(KNOWN_KEYS)}"
+        )
+    return data
+
+
+def _load(config_path: Path) -> dict:
+    """Parse the config file as it is, unknown keys included."""
     try:
         text = config_path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        # A directory, an unreadable file or bytes that are not UTF-8: say so
+        # in one line instead of crashing with a traceback at startup.
+        raise ConfigError(f"{config_path} cannot be read: {exc.strerror or exc}") from exc
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -82,14 +124,14 @@ def read_inbox_dir(config_path: Path) -> str | None:
     stored = read_user_config(config_path).get("inbox_dir")
     if stored is None:
         return None
-    return _validate_inbox_dir(str(stored), f"config file {config_path}")
+    return _validate_inbox_dir(stored, f"config file {config_path}")
 
 
 def save_inbox_dir(config_path: Path, inbox_dir: str) -> str:
     """Validate ``inbox_dir`` and persist it in the user config. Returns the value stored.
 
-    Only the shape is checked here (relative, no ``..``); the vault boundary
-    still guards every write, and the folder is created on first capture.
+    Only the shape is checked here (relative, no ``..``, not hidden); the vault
+    boundary still guards every write, and the folder is created on first capture.
     """
     inbox_dir = _validate_inbox_dir(inbox_dir, "the folder you gave")
     _save_key(config_path, "inbox_dir", inbox_dir)
@@ -97,11 +139,35 @@ def save_inbox_dir(config_path: Path, inbox_dir: str) -> str:
 
 
 def _save_key(config_path: Path, key: str, value: str) -> None:
-    """Set one key in the user config, keeping the others."""
-    data = read_user_config(config_path)
+    """Set one key in the user config, keeping the others, even unknown ones.
+
+    The new file is written beside the old one and renamed over it, so a
+    crash or a full disk mid-write leaves the old settings, not half a file.
+    Only this user may read it: the temporary file starts at mode 0600, and
+    the rename carries that mode onto the config file itself. A symlink at
+    the config path is replaced, not followed, so saving can never chmod or
+    overwrite some other file it happened to point at.
+    """
+    data = _load(config_path)
     data[key] = value
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(
+            dir=config_path.parent, prefix=".config-", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(data, indent=2) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, config_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+        config_path.chmod(0o600)
+    except OSError as exc:
+        raise ConfigError(f"{config_path} cannot be written: {exc.strerror or exc}") from exc
 
 
 def resolve_vault(
@@ -110,14 +176,18 @@ def resolve_vault(
     config_path: Path,
 ) -> ResolvedVault:
     """Find the vault directory using the precedence documented above."""
-    if cli_vault:
+    if cli_vault is not None:
+        if not cli_vault.strip():
+            raise ConfigError("--vault was given an empty path. Give it a folder, or leave it out.")
         return ResolvedVault(_validate_dir(Path(cli_vault), "--vault flag"), "--vault flag")
+    if ENV_VAULT in env and not env[ENV_VAULT].strip():
+        raise ConfigError(f"{ENV_VAULT} is set but empty. Give it a folder, or unset it.")
     if env_vault := env.get(ENV_VAULT):
         source = f"{ENV_VAULT} environment variable"
         return ResolvedVault(_validate_dir(Path(env_vault), source), source)
     if stored := read_user_config(config_path).get("vault_path"):
         source = f"config file {config_path}"
-        return ResolvedVault(_validate_dir(Path(str(stored)), source), source)
+        return ResolvedVault(_validate_dir(Path(stored), source), source)
     raise ConfigError(
         "No vault configured. Point Weft at your Obsidian vault with one of:\n"
         "  weft config set-vault /path/to/vault     (saved for this user)\n"
@@ -133,6 +203,11 @@ def _validate_inbox_dir(value: str, source: str) -> str:
         raise ConfigError(
             f"Inbox folder from {source} must be a folder inside the vault, "
             f"like \"Inbox & Thoughts\": {value!r}"
+        )
+    if any(part.startswith(".") for part in path.parts):
+        raise ConfigError(
+            f"Inbox folder from {source} is hidden (a name starting with a dot), "
+            f"so search would never find the notes in it: {value!r}"
         )
     return path.as_posix()
 

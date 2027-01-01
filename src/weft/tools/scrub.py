@@ -7,9 +7,11 @@ an action with a result, rather than the client attaching it as context.
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from weft.scrub import scrub
 from weft.vault import Vault
@@ -22,8 +24,10 @@ def register(mcp: MCPServer, vault: Vault) -> None:  # pylint: disable=unused-ar
     pure and reads no files.
     """
 
-    @mcp.tool(name="weft_scrub")
-    def weft_scrub(text: str) -> dict[str, Any]:
+    @mcp.tool(name="weft_scrub", annotations=ToolAnnotations(readOnlyHint=True))
+    def weft_scrub(
+        text: Annotated[str, Field(description="Text to redact.")],
+    ) -> dict[str, Any]:
         """Redact secrets, emails, phone, ID and card numbers from ``text``.
 
         Returns the scrubbed text (with visible [REDACTED:...] markers) and a

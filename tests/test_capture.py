@@ -2,6 +2,8 @@
 
 # pylint: disable=redefined-outer-name
 
+import json
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -104,7 +106,43 @@ def test_frontmatter_quotes_awkward_titles(vault, vault_dir):
     assert 'title: "He said \\"hi\\": ok"' in (vault_dir / result.note_path).read_text()
 
 
+# YAML 1.2 rule [1], c-printable: all a YAML file may hold. The three line
+# breaks of YAML 1.1 and the byte order mark are printable but not safe in a
+# one-line scalar, so they have to be escaped too.
+_YAML_PRINTABLE = re.compile(
+    r"[\t\n\r\x20-\x7e\x85\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]*"
+)
 _YAML_UNSAFE = "\x85\u2028\u2029\ufeff"
+
+
+@pytest.mark.parametrize(
+    "char",
+    [*map(chr, range(0x20)), *map(chr, range(0x7F, 0xA0)), *"\u2028\u2029\ufeff\ufffe\uffff"],
+    ids=lambda char: f"U+{ord(char):04X}",
+)
+def test_frontmatter_is_valid_yaml_for_any_character(vault, vault_dir, char):
+    """Control and line-break characters are escaped, and decode to what was given."""
+    value = f"a{char}b\\ 笔记 🙂"
+    result = capture(vault, "body", "thought", now=NOW, source=value)
+    written = (vault_dir / result.note_path).read_bytes().decode("utf-8")
+    [line] = [line for line in written.split("\n") if line.startswith("source: ")]
+    assert _YAML_PRINTABLE.fullmatch(written)
+    assert not set(line) & set(_YAML_UNSAFE + "\t\r")
+    assert "笔记 🙂" in line
+    # Every escape used here (\n, \t, \uXXXX, ...) means the same in JSON and YAML.
+    assert json.loads(line.removeprefix("source: ")) == value
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("field", ["text", "source"])
+def test_half_a_surrogate_pair_is_refused(vault, vault_dir, field, dry_run):
+    """Text that cannot be saved as UTF-8 fails cleanly, in a dry run too."""
+    before = sorted(p.name for p in (vault_dir / "inbox").iterdir())
+    given = {"text": "body", "source": "web", field: "cut-off emoji \ud83d"}
+    with pytest.raises(ValueError, match="broken character") as caught:
+        capture(vault, source_type="thought", now=NOW, dry_run=dry_run, **given)
+    assert not isinstance(caught.value, UnicodeError)
+    assert sorted(p.name for p in (vault_dir / "inbox").iterdir()) == before
 
 
 def test_capture_never_overwrites(vault, vault_dir):

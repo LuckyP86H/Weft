@@ -4,6 +4,7 @@
 # Test parameters deliberately reuse the fixture's name: that is how pytest
 # injects fixtures. Pylint reads it as shadowing; it isn't.
 
+import errno
 import re
 
 import pytest
@@ -42,6 +43,93 @@ async def test_capture_tool_declares_write_annotations(mcp_client):
     assert capture_tool.annotations.read_only_hint is False
     assert capture_tool.annotations.destructive_hint is False
     assert capture_tool.annotations.idempotent_hint is False
+
+
+@pytest.mark.parametrize("name", ["weft_scrub", "weft_search", "weft_suggest_links"])
+async def test_reading_tools_are_annotated_read_only(mcp_client, name):
+    """Tools that only read say so, so a client need not ask before each call."""
+    async with mcp_client:
+        tools = await mcp_client.list_tools()
+    tool = next(t for t in tools.tools if t.name == name)
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+
+
+async def test_every_parameter_is_described_briefly(mcp_client):
+    """Descriptions are sent with every conversation: each exists and stays short."""
+    async with mcp_client:
+        tools = await mcp_client.list_tools()
+    for tool in tools.tools:
+        for name, schema in tool.input_schema.get("properties", {}).items():
+            assert 0 < len(schema.get("description", "")) <= 80, (tool.name, name)
+
+
+async def test_every_tool_schema_forbids_other_arguments(mcp_client):
+    """A client can see from the schema that extra arguments are refused."""
+    async with mcp_client:
+        tools = await mcp_client.list_tools()
+    assert all(tool.input_schema["additionalProperties"] is False for tool in tools.tools)
+
+
+async def test_misspelled_dry_run_writes_nothing(mcp_client, vault_dir):
+    """An unknown argument fails the call, naming it and the valid ones, not its value."""
+    before = sorted(p.name for p in (vault_dir / "inbox").iterdir())
+    async with mcp_client:
+        result = await mcp_client.call_tool(
+            "weft_capture", {"text": "x", "source_type": "thought", "dryrun": "my-secret"}
+        )
+    assert result.is_error
+    message = result.content[0].text
+    assert "unknown argument 'dryrun'" in message
+    assert message.endswith("domain, hub, tags, dry_run")
+    assert "my-secret" not in message
+    assert sorted(p.name for p in (vault_dir / "inbox").iterdir()) == before
+
+
+async def test_unknown_tool_and_argument_names_are_not_echoed(mcp_client):
+    """A secret sent as a tool or argument name must not come back in the error."""
+    async with mcp_client:
+        result = await mcp_client.call_tool("my-secret-tool", {})
+        assert result.is_error
+        assert "my-secret" not in result.content[0].text
+        assert "weft_capture" in result.content[0].text
+        result = await mcp_client.call_tool(
+            "weft_capture", {"text": "x", "source_type": "thought", "my-secret-arg": 1}
+        )
+        assert result.is_error
+        assert "my-secret" not in result.content[0].text
+        assert "Valid arguments:" in result.content[0].text
+
+
+async def test_validation_errors_do_not_repeat_the_value(mcp_client):
+    """The agent learns which argument is wrong and why, without its value."""
+    async with mcp_client:
+        result = await mcp_client.call_tool(
+            "weft_capture", {"text": "x", "source_type": "my-secret", "tags": ["a", ["my-secret"]]}
+        )
+    assert result.is_error
+    message = result.content[0].text
+    assert "source_type: Input should be 'article'" in message
+    assert "tags.1: Input should be a valid string" in message
+    assert "my-secret" not in message
+
+
+async def test_a_crash_is_logged_without_the_exception_text(mcp_client, monkeypatch, caplog):
+    """An exception's message can quote an argument, so only its type and place are logged."""
+
+    def crash(text):
+        raise RuntimeError(f"cannot handle {text}")
+
+    monkeypatch.setattr("weft.tools.scrub.scrub", crash)
+    async with mcp_client:
+        result = await mcp_client.call_tool("weft_scrub", {"text": "my-secret"})
+    assert result.is_error
+    assert result.content[0].text == "Error executing tool weft_scrub"
+    crashes = [r.getMessage() for r in caplog.records if r.name == "weft.server"]
+    assert len(crashes) == 1
+    assert "RuntimeError" in crashes[0]
+    assert "in crash" in crashes[0]
+    assert "my-secret" not in caplog.text
 
 
 async def test_vault_info_reports_the_injected_vault(mcp_client, vault_dir):
@@ -191,6 +279,21 @@ async def test_capture_tool_dry_run_writes_nothing(mcp_client, vault_dir):
     assert result.structured_content["dry_run"] is True
 
 
+async def test_capture_tool_explains_a_failed_write(mcp_client, monkeypatch):
+    """A disk error reaches the agent as its reason only, without the path."""
+
+    def full_disk(*_args):
+        raise OSError(errno.ENOSPC, "No space left on device", "/private/path.md")
+
+    monkeypatch.setattr(Vault, "create_unique", full_disk)
+    async with mcp_client:
+        result = await mcp_client.call_tool(
+            "weft_capture", {"text": "x", "source_type": "thought"}
+        )
+    assert result.is_error
+    assert result.content[0].text.endswith("could not write the note: No space left on device")
+
+
 async def test_capture_tool_rejects_empty_text(mcp_client, vault_dir):
     """Empty text is rejected before any file is written."""
     before = sorted(p.name for p in (vault_dir / "inbox").iterdir())
@@ -247,12 +350,27 @@ async def test_suggest_links_tool_ranks_candidates(mcp_client, vault_dir):
     }
 
 
+async def test_suggest_links_tool_accepts_a_note_path_without_md(mcp_client, vault_dir):
+    """notes/b and notes/b.md name the same note, also when the name has a dot."""
+    for name in ("one.v2", "two"):
+        (vault_dir / "notes" / f"{name}.md").write_text("CRDTs replicate state.")
+    async with mcp_client:
+        short, full = [
+            await mcp_client.call_tool("weft_suggest_links", {"note_path": path})
+            for path in ("notes/one.v2", "notes/one.v2.md")
+        ]
+    assert short.structured_content == full.structured_content
+    assert [hit["candidate"] for hit in full.structured_content["result"]] == ["[[two]]"]
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [
         ({}, "exactly one of note_path or text"),
         ({"note_path": "top.md", "text": "both given"}, "exactly one of note_path or text"),
         ({"note_path": "../outside.md"}, "escapes the vault"),
+        ({"note_path": "../outside"}, "escapes the vault"),
+        ({"note_path": "readme.txt"}, "No markdown note at: readme.txt.md"),
         ({"note_path": "missing.md"}, "No markdown note at: missing.md"),
     ],
 )

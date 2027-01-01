@@ -37,6 +37,9 @@ _SLUG_CJK_CHARS = 10
 _TITLE_MAX = 80
 _SUMMARY_MAX = 160
 _CJK_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]")
+# What json.dumps leaves as is but YAML forbids or treats as a line break or a
+# byte order mark: DEL, C1 controls (NEL included), U+2028/2029, U+FEFF, U+FFFE/FFFF.
+_YAML_ESCAPE_RE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
 
 
 @dataclass(frozen=True)
@@ -123,14 +126,15 @@ def _clean_tags(tags: list[str]) -> tuple[str, ...]:
         if not tag:
             continue
         if any(ch.isspace() for ch in tag):
-            raise ValueError(f"tags cannot contain spaces, got: {tag!r}")
+            raise ValueError("tags cannot contain spaces")
         cleaned[tag] = None
     return tuple(cleaned)
 
 
 def _yaml_str(value: str) -> str:
-    """A double-quoted YAML scalar (JSON strings are valid YAML)."""
-    return json.dumps(value, ensure_ascii=False)
+    """A double-quoted YAML scalar: a JSON string, plus the escapes only YAML needs."""
+    quoted = json.dumps(value, ensure_ascii=False)
+    return _YAML_ESCAPE_RE.sub(lambda match: f"\\u{ord(match[0]):04x}", quoted)
 
 
 def render_note(  # pylint: disable=too-many-arguments
@@ -146,6 +150,8 @@ def render_note(  # pylint: disable=too-many-arguments
     """Render a note: YAML frontmatter followed by the scrubbed body.
 
     ``meta`` must already be scrubbed and validated; empty fields are left out.
+    Raises ``ValueError`` if the note could not be saved as UTF-8, so a dry run
+    fails the same way a real capture would.
     """
     meta = meta or NoteMeta()
     lines = [
@@ -176,7 +182,15 @@ def render_note(  # pylint: disable=too-many-arguments
     else:
         lines.append("redactions: []")
     lines += ["---", "", body.rstrip("\n"), ""]
-    return "\n".join(lines)
+    note = "\n".join(lines)
+    try:
+        note.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(
+            "the note has a broken character (half of a surrogate pair, often a "
+            "cut-off emoji) that cannot be saved; remove it and try again"
+        ) from None
+    return note
 
 
 def capture(  # pylint: disable=too-many-arguments,too-many-locals
