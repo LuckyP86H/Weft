@@ -7,7 +7,7 @@ The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (mile
 - `weft_vault_info`: which vault the server is bound to
 - `weft_scrub`: redact secrets, emails and phone numbers, with a counts-only report
 - `weft_capture`: scrub text and file it as a new note in your inbox folder (never overwrites; `dry_run` previews)
-- `weft_search`: full-text search ranked by term frequency, with scrubbed snippets
+- `weft_search`: search of note text and file names, ranked by term frequency, with scrubbed snippets
 - `weft_read_note`: one whole note, scrubbed, by path, name or `[[link]]`; a long note comes in pages
 - `weft_suggest_links`: rank existing notes as `[[wikilink]]` candidates by the rare words they share; the agent decides what to link
 - `weft://conventions` (a resource): your vault's `AGENTS.md`, when it has one

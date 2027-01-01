@@ -59,8 +59,8 @@ def test_ranks_by_score_then_path(search_vault):
     """More occurrences rank higher; ties fall back to path order."""
     hits = search(search_vault, "crdt mcp")
     assert [(h.path, h.score) for h in hits] == [
-        ("notes/crdt.md", 3),
-        ("inbox/mcp.md", 2),
+        ("notes/crdt.md", 13),
+        ("inbox/mcp.md", 12),
         ("notes/both.md", 2),
     ]
 
@@ -110,7 +110,7 @@ def test_snippet_is_line_of_first_match_and_the_next(search_vault):
         ("one\ntwo\nthree", ["three"], "three"),
         ("  indented match  \n\n", ["match"], "indented match"),
         ("zz first\nyy second", ["yy", "zz"], "zz first\nyy second"),
-        ("no hit", ["absent"], ""),
+        ("no hit", ["absent"], "no hit"),
     ],
 )
 def test_snippet_for(text, terms, expected):
@@ -237,3 +237,35 @@ def test_a_word_split_by_an_invisible_character_is_found(vault_dir):
     """The scrubber drops zero-width characters, so the shortcut must as well."""
     (vault_dir / "zw.md").write_text("water\u200bmelon a@b.com", encoding="utf-8")
     assert [hit.path for hit in search(Vault(vault_dir), "watermelon")] == ["zw.md"]
+
+
+def test_a_note_is_found_by_its_file_name(tmp_path):
+    """The file name is the title, so it counts, and for more than one mention."""
+    (tmp_path / "Redis eviction.md").write_text("---\ntags: [db]\n---\n\n# LRU\nor LFU\nrest")
+    (tmp_path / "log.md").write_text("redis " * 3)
+    (tmp_path / "膝盖康复.md").write_text("每天十分钟")
+    (tmp_path / "redis empty.md").write_text("")
+    hits = search(Vault(tmp_path), "REDIS")
+    assert [(hit.path, hit.score) for hit in hits] == [
+        ("Redis eviction.md", 10),
+        ("redis empty.md", 10),
+        ("log.md", 3),
+    ]
+    assert hits[0].snippet == "# LRU\nor LFU"  # nothing to point at: the opening lines
+    assert hits[1].snippet == ""
+    assert [hit.path for hit in search(Vault(tmp_path), "膝盖")] == ["膝盖康复.md"]
+
+
+def test_a_withheld_or_redacted_name_cannot_be_searched(tmp_path):
+    """Nor can the marker an earlier redaction left in a name."""
+    (tmp_path / "eve@acme.com.md").write_text("text")
+    (tmp_path / "about [REDACTED:email].md").write_text("text")
+    for query in ("eve", "acme", "email", "redacted"):
+        assert not search(Vault(tmp_path), query)
+
+
+def test_folders_are_not_part_of_the_name(tmp_path):
+    """A folder name would match every note in it."""
+    (tmp_path / "redis").mkdir()
+    (tmp_path / "redis" / "a.md").write_text("text")
+    assert not search(Vault(tmp_path), "redis")

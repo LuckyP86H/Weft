@@ -63,6 +63,14 @@ def fold(text: str) -> str:
     return text.replace("İ", "i").lower().replace("ς", "σ")
 
 
+def name_key(name: str) -> str:
+    """How note names are compared: no case, and one form for accented letters.
+
+    macOS may hand back ``é`` as two characters where the agent sends one.
+    """
+    return fold(unicodedata.normalize("NFC", name))
+
+
 def body_start(text: str) -> int:
     """Where the body begins: after a leading YAML frontmatter block, or at 0."""
     match = _FRONTMATTER.match(text)
@@ -166,20 +174,14 @@ def _read_scrubbed(path: Path, containing: Sequence[str] = ()) -> str | None:
 def read_notes(vault: Vault, containing: Sequence[str] = ()) -> Iterator[tuple[Path, str]]:
     """Yield every shareable, readable note with its scrubbed text.
 
-    With ``containing``, notes that have none of those terms may be left out.
+    With ``containing``, notes that have none of those terms, neither in the
+    text nor in the file name, may be left out.
     """
     for path in shareable_notes(vault):
-        text = _read_scrubbed(path, containing)
+        named = any(term in name_key(path.stem) for term in containing)
+        text = _read_scrubbed(path, () if named else containing)
         if text is not None:
             yield path, text
-
-
-def _name_key(name: str) -> str:
-    """How note names are compared: no case, and one form for accented letters.
-
-    macOS may hand back ``é`` as two characters where the agent sends one.
-    """
-    return fold(unicodedata.normalize("NFC", name))
 
 
 def _find_note(vault: Vault, asked: str) -> Path | None:
@@ -197,13 +199,13 @@ def _find_note(vault: Vault, asked: str) -> Path | None:
         path = vault.locate(given)
         if path is not None and path.suffix.lower() == ".md" and not _is_withheld(vault, path):
             return path
-    wanted = _name_key(asked).removesuffix(".md")
+    wanted = name_key(asked).removesuffix(".md")
     if not wanted:
         return None
     found = [
         path
         for path in shareable_notes(vault)
-        if f"/{_name_key(path.relative_to(vault.root).with_suffix('').as_posix())}".endswith(
+        if f"/{name_key(path.relative_to(vault.root).with_suffix('').as_posix())}".endswith(
             f"/{wanted}"
         )
     ]

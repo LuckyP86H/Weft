@@ -112,7 +112,9 @@ in a later layer, or in the agent's judgment).
 - **In:** `{ query: string, limit?: number }` (default limit 10)
 - **Out:** `[{ path, snippet, score }]`
 - **Behavior:** case-insensitive full-text search over `*.md` in the vault,
-  ranked by simple term frequency. Snippet = ~2 lines around first match.
+  ranked by simple term frequency; a word in the file name counts as 10
+  mentions. Snippet = ~2 lines around first match, or the opening lines when
+  only the name matched.
   Matching runs on the scrubbed note with the markers taken out. If it ran on
   the raw note, a hidden value could be guessed letter by letter from which
   queries hit.

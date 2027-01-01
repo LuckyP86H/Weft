@@ -66,7 +66,7 @@ Friction worth noting, because it decides Phase 5:
 - When did you want to append to or edit a note? Those moments are the case for guarded edits.
 - Which names or words did you wish were hidden? They are the first `redact_terms`.
 
-Tips for search: use a few distinctive words with spaces between them (`膝盖 疼`, not `膝盖疼怎么办`). It looks inside notes, not at file names.
+Tips for search: use a few distinctive words with spaces between them (`膝盖 疼`, not `膝盖疼怎么办`). It looks at the text and the file name of each note.
 
 ## 5. Done when
 

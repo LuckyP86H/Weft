@@ -318,7 +318,7 @@ async def test_search_tool_returns_ranked_hits(mcp_client, vault_dir):
     assert result.is_error is False
     assert result.structured_content == {
         "result": [
-            {"path": "notes/crdt.md", "snippet": "CRDTs merge.\nCRDT again.", "score": 2}
+            {"path": "notes/crdt.md", "snippet": "CRDTs merge.\nCRDT again.", "score": 12}
         ]
     }
 
