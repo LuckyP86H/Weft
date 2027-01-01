@@ -83,6 +83,9 @@ def _calls():
     yield "weft_suggest_links", {"text": everything}
     for path in ("all.md", "all", ".trash/gone.md", "link.md", "../outside.md", SECRETS[3]):
         yield "weft_suggest_links", {"note_path": path}
+        yield "weft_read_note", {"note_path": path}
+    for name in CANARIES:
+        yield "weft_read_note", {"note_path": f"[[{name}]]"}
     fields = ("source", "title_hint", "note_type", "summary", "domain")
     yield (
         "weft_capture",
@@ -154,13 +157,12 @@ def test_no_planted_secret_comes_out(planted):
         for i, (name, arguments) in enumerate(calls, start=2)
     ]  # fmt: skip
     # Listing, and a tool that does not exist, are answers too. The unknown
-    # tool gets a harmless name here: not echoing a sent name is fixed lower
-    # in this stack, and this branch must pass on its own.
+    # tool is a secret sent in the wrong place.
     extra = [
         {"jsonrpc": "2.0", "id": 900, "method": "tools/list", "params": {}},
         {"jsonrpc": "2.0", "id": 901, "method": "resources/list", "params": {}},
         {"jsonrpc": "2.0", "id": 902, "method": "tools/call",
-         "params": {"name": "weft_no_such_tool", "arguments": {}}},
+         "params": {"name": SECRETS[0], "arguments": {}}},
     ]
     messages += extra
     replies, rest, log = _converse(planted, messages)

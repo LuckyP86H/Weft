@@ -27,6 +27,7 @@ async def test_lists_registered_tools(mcp_client):
         tools = await mcp_client.list_tools()
     assert sorted(t.name for t in tools.tools) == [
         "weft_capture",
+        "weft_read_note",
         "weft_scrub",
         "weft_search",
         "weft_suggest_links",
@@ -45,7 +46,9 @@ async def test_capture_tool_declares_write_annotations(mcp_client):
     assert capture_tool.annotations.idempotent_hint is False
 
 
-@pytest.mark.parametrize("name", ["weft_scrub", "weft_search", "weft_suggest_links"])
+@pytest.mark.parametrize(
+    "name", ["weft_read_note", "weft_scrub", "weft_search", "weft_suggest_links"]
+)
 async def test_reading_tools_are_annotated_read_only(mcp_client, name):
     """Tools that only read say so, so a client need not ask before each call."""
     async with mcp_client:
@@ -370,7 +373,7 @@ async def test_suggest_links_tool_accepts_a_note_path_without_md(mcp_client, vau
         ({"note_path": "top.md", "text": "both given"}, "exactly one of note_path or text"),
         ({"note_path": "../outside.md"}, "escapes the vault"),
         ({"note_path": "../outside"}, "escapes the vault"),
-        ({"note_path": "readme.txt"}, "No markdown note at: readme.txt.md"),
+        ({"note_path": "readme.txt"}, "No markdown note at: readme.txt ("),
         ({"note_path": "missing.md"}, "No markdown note at: missing.md"),
     ],
 )
@@ -398,3 +401,30 @@ async def test_suggest_links_tool_rejects_invalid_input(mcp_client, args):
     async with mcp_client:
         result = await mcp_client.call_tool("weft_suggest_links", args)
     assert result.is_error is True
+
+
+async def test_read_note_returns_a_long_note_in_pages(mcp_client, vault_dir):
+    """Following next_offset gives the whole note once, and then null."""
+    text = "".join(f"line {i} 缓存\n" for i in range(3000))
+    (vault_dir / "long.md").write_text(text, encoding="utf-8")
+    pages, offset = [], 0
+    async with mcp_client:
+        while offset is not None:
+            result = await mcp_client.call_tool(
+                "weft_read_note", {"note_path": "[[long]]", "offset": offset}
+            )
+            data = result.structured_content
+            assert data["note_path"] == "long.md"
+            assert data["total_chars"] == len(text)
+            pages.append(data["text"])
+            offset = data["next_offset"]
+    assert len(pages) > 1
+    assert "".join(pages) == text
+
+
+async def test_read_note_explains_an_offset_past_the_end(mcp_client):
+    """The agent is told how long the note is, not handed an empty page."""
+    async with mcp_client:
+        result = await mcp_client.call_tool("weft_read_note", {"note_path": "top", "offset": 99})
+    assert result.is_error is True
+    assert "the note has 5 characters" in result.content[0].text

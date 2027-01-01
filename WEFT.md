@@ -117,8 +117,20 @@ in a later layer, or in the agent's judgment).
   the raw note, a hidden value could be guessed letter by letter from which
   queries hit.
 
+### `weft_read_note`
+- **In:** `{ note_path: string, offset?: number }`. `note_path` is a path (`.md`
+  optional), a name, or a `[[link]]` as another note or `weft_suggest_links` writes it.
+- **Out:** `{ note_path, text, next_offset, total_chars }`
+- **Behavior:** the whole note is scrubbed, then cut into pages of up to 10,000
+  characters, at a line break where possible. `next_offset` is null on the last
+  page. A name that several notes share is refused with their paths; a hidden,
+  withheld or missing note gets one and the same error.
+- **Why:** a snippet says where something is, not what it says. Without this the
+  agent answers from two lines, or reads the file through another tool that
+  scrubs nothing.
+
 ### `weft_suggest_links`
-- **In:** `{ note_path: string }` (`.md` optional) or `{ text: string }`
+- **In:** `{ note_path: string }` (path, name or `[[link]]`) or `{ text: string }`
 - **Out:** `[{ candidate: "[[Note Title]]", score, matched_terms: [...] }]`
 - **Behavior:** scrub both sides, then tokenize (stopword-filtered, CJK as
   two-character terms), so `matched_terms` never carries a piece of a secret;
@@ -300,7 +312,7 @@ Planning talks in phases. This is how they map to the milestones:
 | 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done |
 | 3.5 | scrubbing and read fixes, strict input, `weft audit`; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
 | 4 | excluded folders and `redact_terms` (6), during the dogfood week; work notes only after both | later |
-| 5 | shaped by the dogfood week: `weft_read_note`, a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
+| 5 | shaped by the dogfood week: a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
 
 **Definition of done for v0.1:** at least 10 captures on 4 or more days, 3 or
 more of them in Chinese, all created by `weft_capture`; planted fake secrets and

@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import unicodedata
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -36,6 +37,12 @@ REDACTION_MARKER = re.compile(
     r'\[REDACTED:(?:\w+\])?|\{ category: "\w+", count: \d+ \}'
 )
 # A note saved on Windows, or with a byte-order mark, still has frontmatter.
+# [[Note]], [[folder/Note|alias]], [[Note#heading]]: the part that names the note.
+_WIKILINK = re.compile(r"\[\[([^\]|#^]+)[^\]]*\]\]")
+# One page of a long note. Chinese runs at about a token a character, so this
+# stays well inside what clients accept as one tool result.
+PAGE_CHARS = 10_000
+_MAX_NAMESAKES_SHOWN = 5
 _FRONTMATTER = re.compile(r"\A\ufeff?---\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
 
@@ -167,14 +174,57 @@ def read_notes(vault: Vault, containing: Sequence[str] = ()) -> Iterator[tuple[P
             yield path, text
 
 
-def read_note(vault: Vault, note_path: str) -> tuple[Path, str]:
-    """Find one note by its vault-relative path and return it with its scrubbed text.
+def _name_key(name: str) -> str:
+    """How note names are compared: no case, and one form for accented letters.
 
-    Every failure gives the same error, so it can't be used to find out what
+    macOS may hand back ``é`` as two characters where the agent sends one.
+    """
+    return fold(unicodedata.normalize("NFC", name))
+
+
+def _find_note(vault: Vault, asked: str) -> Path | None:
+    """The one shareable note ``asked`` names, or None.
+
+    Tried in turn: the whole path, the same with ``.md`` added, then the end of
+    a path, which is how a ``[[wikilink]]`` names a note. Only shareable notes
+    are compared by name, so a withheld one is never hinted at, not even by
+    "more than one".
+    """
+    asked = asked.strip()
+    if link := _WIKILINK.fullmatch(asked):
+        asked = link[1].strip()
+    for given in (asked, f"{asked}.md"):
+        path = vault.locate(given)
+        if path is not None and path.suffix.lower() == ".md" and not _is_withheld(vault, path):
+            return path
+    wanted = _name_key(asked).removesuffix(".md")
+    if not wanted:
+        return None
+    found = [
+        path
+        for path in shareable_notes(vault)
+        if f"/{_name_key(path.relative_to(vault.root).with_suffix('').as_posix())}".endswith(
+            f"/{wanted}"
+        )
+    ]
+    if len(found) > 1:
+        shown = [path.relative_to(vault.root).as_posix() for path in found]
+        more = ", ..." if len(shown) > _MAX_NAMESAKES_SHOWN else ""
+        raise NoteNotFoundError(
+            f"{len(shown)} notes have that name: {', '.join(shown[:_MAX_NAMESAKES_SHOWN])}{more}. "
+            "Give the whole path of the one you mean."
+        )
+    return found[0] if found else None
+
+
+def read_note(vault: Vault, note_path: str) -> tuple[Path, str]:
+    """Find one note by its path or name and return it with its scrubbed text.
+
+    Every refusal gives the same error, so it can't be used to find out what
     exists outside the vault, in a hidden folder or under a withheld name.
     """
-    path = vault.locate(note_path)
-    if path is not None and path.suffix.lower() == ".md" and not _is_withheld(vault, path):
+    path = _find_note(vault, note_path)
+    if path is not None:
         text = _read_scrubbed(path)
         if text is not None:
             return path, text
@@ -183,6 +233,22 @@ def read_note(vault: Vault, note_path: str) -> tuple[Path, str]:
         "(it is missing, hidden, withheld or unreadable, or it escapes the vault). "
         "Give the whole path from the vault root, as weft_search returns it."
     )
+
+
+def page(text: str, offset: int = 0, size: int = PAGE_CHARS) -> tuple[str, int | None]:
+    """The part of ``text`` that starts at ``offset``, and where the next one starts.
+
+    Ends at a line break when there is one in the second half of the page. The
+    text must be scrubbed already: cutting first could split a secret so that
+    neither half is recognised.
+    """
+    if offset and offset >= len(text):
+        raise ValueError(f"offset is past the end: the note has {len(text)} characters")
+    end = offset + size
+    if end >= len(text):
+        return text[offset:], None
+    end = text.rfind("\n", offset + size // 2, end) + 1 or end
+    return text[offset:end], end
 
 
 def read_for_audit(path: Path) -> tuple[str, str]:

@@ -1,6 +1,6 @@
 # Weft
 
-Weft is a privacy-first MCP server for your local Obsidian vault. You tell Claude what to capture or look up. Claude does the thinking, and Weft does the deterministic part: it redacts many common secrets, emails, phone numbers and ID or card numbers from the notes it writes and the snippets it returns (best effort: see [Privacy limits](#privacy-limits)), files new notes in your inbox folder, searches the vault, and ranks existing notes as link candidates. Weft makes no network calls, holds no API keys, and never edits or deletes an existing note.
+Weft is a privacy-first MCP server for your local Obsidian vault. You tell Claude what to capture or look up. Claude does the thinking, and Weft does the deterministic part: it redacts many common secrets, emails, phone numbers and ID or card numbers from the notes it writes and the text it returns (best effort: see [Privacy limits](#privacy-limits)), files new notes in your inbox folder, searches and reads the vault, and ranks existing notes as link candidates. Weft makes no network calls, holds no API keys, and never edits or deletes an existing note.
 
 The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (milestones 0-4 of WEFT.md):
 
@@ -8,13 +8,14 @@ The full spec and roadmap live in [WEFT.md](WEFT.md). What it offers today (mile
 - `weft_scrub`: redact secrets, emails and phone numbers, with a counts-only report
 - `weft_capture`: scrub text and file it as a new note in your inbox folder (never overwrites; `dry_run` previews)
 - `weft_search`: full-text search ranked by term frequency, with scrubbed snippets
+- `weft_read_note`: one whole note, scrubbed, by path, name or `[[link]]`; a long note comes in pages
 - `weft_suggest_links`: rank existing notes as `[[wikilink]]` candidates by the rare words they share; the agent decides what to link
 - `weft://conventions` (a resource): your vault's `AGENTS.md`, when it has one
 
 Not yet:
 
 - Your own `redact_terms` list (milestone 6), so company names and codenames are not redacted today.
-- Excluding folders from search and link suggestions. A note in `Security/` is still searchable; its snippets are scrubbed, but the note is not skipped.
+- Excluding folders from search and link suggestions. A note in `Security/` can still be searched and read in full. Its text is scrubbed, but the note is not skipped, so move such a folder out of the vault for now.
 
 What Weft won't do:
 
@@ -164,7 +165,7 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 
 - **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above, plus the Phase 3.5 privacy work: more secret formats, one scrubbed read path, strict input and `weft audit`.
 - **Next: the dogfood week** on a personal-only vault, following [docs/dogfood-week.md](docs/dogfood-week.md).
-- **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that. The read fixes are in Phase 3.5, and `weft_read_note` comes after the week (Phase 5).
+- **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that.
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
 - **Later:** a benchmark before any cache, an evaluation of agent behavior, and a review prompt.
 

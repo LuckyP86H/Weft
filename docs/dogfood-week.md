@@ -37,6 +37,7 @@ Use made-up secrets only. In the Inspector: `npx @modelcontextprotocol/inspector
 - [ ] `weft_capture` with `dry_run`: shows the file name and the redaction counts, and writes nothing
 - [ ] The same capture for real: the note is in the inbox in Obsidian, its frontmatter is right, and no fake secret is in it
 - [ ] `weft_search` for a word next to a fake secret: the snippet shows the marker. Searching for the fake secret itself finds nothing.
+- [ ] `weft_read_note` on the smoke note: the whole text comes back, with markers where the fake secrets were
 - [ ] `weft_suggest_links` on a real note of yours: the candidates make sense (the smoke note has too few words)
 - [ ] `uv run weft audit` after the smoke captures lists none of the notes Weft just wrote
 - [ ] Delete the smoke test notes
@@ -61,7 +62,7 @@ Friction worth noting, because it decides Phase 5:
 
 - Were the `domain`, `hub` and `tags` Claude picked right?
 - Did Nexus clear the inbox smoothly as it filled up?
-- Was the search order good enough? When did you want to read a whole note (`weft_read_note`)?
+- Was the search order good enough? Did Claude open the right notes with `weft_read_note`, and were they readable once scrubbed?
 - When did you want to append to or edit a note? Those moments are the case for guarded edits.
 - Which names or words did you wish were hidden? They are the first `redact_terms`.
 
