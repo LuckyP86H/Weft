@@ -803,6 +803,7 @@ def test_a_long_password_leaves_no_tail(text):
     [
         "password:/home/u,", "{password:config[a]},", "password: ", "| 密码 ", "|---|\n",
         "密码：\n- ", "\u200c", "password for a ", "password -> ", "<b>password:</b> ",
+        "WIFI:", "WIFI:;", pytest.param("Cookie: " + "session" * 28_000, id="cookie"),
     ],
 )  # fmt: skip
 def test_long_notes_full_of_labels_stay_fast(unit):
@@ -973,3 +974,25 @@ def test_more_secret_shapes_are_redacted(text, expected):
 def test_lookalikes_of_the_new_shapes_are_kept(text):
     """The new rules still need their evidence."""
     assert scrub(text).scrubbed_text == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Use --token to authenticate.", "The --password flag is required",
+        "run it with --password or --token", "--api-key is deprecated", "登录用 --token 参数",
+        "Authorization: Token based auth", "Authorization: token required",
+    ],
+)  # fmt: skip
+def test_prose_about_a_flag_or_header_is_kept(text):
+    """Notes about tools name these all the time; a plain word is not the value."""
+    assert scrub(text).scrubbed_text == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["tool --password=sunflower", 'tool --password "sunflower"', "tool --password Sunflower7"],
+)
+def test_a_flag_value_that_is_plainly_a_value_is_redacted(text):
+    """An equals sign, quotes or a digit leave no doubt that this is the value."""
+    assert "unflower" not in scrub(text).scrubbed_text

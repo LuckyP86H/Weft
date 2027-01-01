@@ -86,12 +86,17 @@ _URL_PLACEHOLDER = re.compile(
 # A header, a command-line flag or a Wi-Fi QR code says what the value is, so
 # the value needs no telltale shape of its own. Each pattern names the value
 # in a group called "value"; only that span is replaced, so the header, the
-# flag and the user name stay readable.
+# flag and the user name stay readable. Every repeat that could be retried from
+# many starting points has an upper limit, to keep matching linear.
+#
+# A flag or header name also turns up in prose ("use --token to log in"), so a
+# plain word after it is kept, as it is in "my password is sunflower".
+_NOT_PROSE = r"(?!(?:[A-Za-z]?[a-z]*|[^\x00-\x7f]+)[.,;:!?)]*(?:\s|$))"
 _CONTEXT_VALUES = (
     # "Authorization: Token x" and "ApiKey x" sit beside Bearer and Basic.
     re.compile(
         r"(?i:(?:proxy-)?authorization[\"']?\s{0,3}[:=]\s{0,3}[\"']?"
-        r"(?:token|api[-_]?key)\s+)(?P<value>[A-Za-z0-9._~+/=-]{4,})"
+        rf"(?:token|api[-_]?key)\s+){_NOT_PROSE}(?P<value>[A-Za-z0-9._~+/=-]{{4,}})"
     ),
     # Digest auth: the response is a hash of the password, so it goes; the
     # user name and realm beside it are not secret and stay.
@@ -103,7 +108,7 @@ _CONTEXT_VALUES = (
     # itself a flag means the flag was given no value, so it is left alone.
     re.compile(
         r"(?<![\w-])--(?:password|passwd|passphrase|token|api[-_]?key|secret)"
-        r"(?:[ \t]+|=)(?P<value>\"[^\"\n]+\"|'[^'\n]+'|(?!--)[^\s]+)"
+        rf"(?:[ \t]+{_NOT_PROSE}|=)(?P<value>\"[^\"\n]+\"|'[^'\n]+'|(?!--)[^\s]+)"
     ),
     # "curl -u user:pw" (the password half only) and "sshpass -p pw".
     re.compile(
@@ -112,7 +117,7 @@ _CONTEXT_VALUES = (
     ),
     re.compile(r"\bsshpass\b[^\n]{0,80}?\s-p[ \t]?(?P<value>[^\s'\"]+)"),
     # A Wi-Fi QR code: "WIFI:T:WPA;S:Home;P:pw;;".
-    re.compile(r"\bWIFI:(?:[^;\n]*;)*?P:(?P<value>(?:\\.|[^;\\\n])+)"),
+    re.compile(r"\bWIFI:(?:[^;\n]{0,80};){0,8}?P:(?P<value>(?:\\.|[^;\\\n])+)"),
     # A .netrc line: "machine host login user password pw".
     re.compile(r"\bmachine[ \t]+\S+[ \t]+login[ \t]+\S+[ \t]+password[ \t]+(?P<value>\S+)"),
 )
@@ -120,8 +125,9 @@ _CONTEXT_VALUES = (
 # preference, and redacting it would teach the reader to ignore markers.
 _COOKIE_HEADER = re.compile(r"(?im)^[ \t]*(?:set-)?cookie[ \t]*:[ \t]*(?P<rest>[^\n]*)")
 _COOKIE_PAIR = re.compile(
-    r"(?i)(?:^|;[ \t]*)(?P<name>[A-Za-z0-9_.-]*(?:session|token|auth|jwt|remember)"
-    r"[A-Za-z0-9_.-]*|(?:[A-Za-z0-9_-]+\.)?sid|phpsessid|jsessionid)=(?P<value>[^;\s]{4,})"
+    r"(?i)(?:^|;[ \t]*)(?P<name>[A-Za-z0-9_.-]{0,60}(?:session|token|auth|jwt|remember)"
+    r"[A-Za-z0-9_.-]{0,60}|(?:[A-Za-z0-9_-]{1,60}\.)?sid|phpsessid|jsessionid)"
+    r"=(?P<value>[^;\s]{4,})"
 )
 
 
