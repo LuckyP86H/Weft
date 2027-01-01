@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import get_args
 
+from weft.reading import scrub_path, shareable_notes
 from weft.scrub import Redaction, scrub
 from weft.types import SourceType
 from weft.vault import Vault
@@ -93,11 +94,24 @@ def _one_line(text: str, max_len: int = _TITLE_MAX) -> str:
 
 
 def _hub_link(vault: Vault, hub: str) -> str:
-    """``[[Hub]]`` for an existing note named ``hub``; anything else is refused."""
+    """``[[Hub]]`` for an existing note named ``hub``; anything else is refused.
+
+    The name is looked up as given, then written as given: a link with a
+    redacted name would point nowhere. So a name the scrubber would change is
+    refused. Errors never repeat the name: it may be a secret with no telltale shape.
+    """
     name = hub.strip().removeprefix("[[").removesuffix("]]")
     name = name.split("|", 1)[0].split("#", 1)[0].strip()
-    if name not in {path.stem for path in vault.iter_notes()}:
-        raise ValueError(f"hub must name an existing note, got: {hub!r}")
+    if scrub(name).scrubbed_text != name:
+        raise ValueError(
+            "hub looks like it contains a secret, an email address or a phone number, "
+            "so it can't be written to a note. Leave hub out or rename that note."
+        )
+    if name not in {path.stem for path in shareable_notes(vault)}:
+        raise ValueError(
+            "hub must name an existing note: its exact file name, same case, "
+            "without the folder or .md"
+        )
     return f"[[{name}]]"
 
 
@@ -206,12 +220,22 @@ def capture(  # pylint: disable=too-many-arguments,too-many-locals
         note_type=_one_line(clean(meta.note_type)) if meta.note_type else None,
         summary=_one_line(clean(meta.summary), _SUMMARY_MAX) if meta.summary else None,
         domain=_one_line(clean(meta.domain)) if meta.domain else None,
-        hub=_hub_link(vault, clean(meta.hub)) if meta.hub else None,
+        hub=_hub_link(vault, meta.hub) if meta.hub else None,
         tags=_clean_tags([clean(tag) for tag in meta.tags]),
     )
 
     redactions = tuple(Redaction(category, n) for category, n in counts.items())
-    filename = f"{now:%Y-%m-%d-%H%M}-{slugify(title or body)}.md"
+    slug = slugify(title or body)
+    filename = f"{now:%Y-%m-%d-%H%M}-{slug}.md"
+    if scrub_path(filename) != filename:
+        # The slug joins words with hyphens, so "400, 800, 1600" can come out shaped
+        # like a phone number. Search would then withhold the note Weft just wrote.
+        # Keep the words and drop the number-shaped parts before giving up on
+        # a readable name altogether.
+        words = [word for word in slug.split("-") if not word.isdigit()]
+        filename = f"{now:%Y-%m-%d-%H%M}-{'-'.join(words) or 'note'}.md"
+        if scrub_path(filename) != filename:
+            filename = f"{now:%Y-%m-%d-%H%M}-note.md"
     content = render_note(
         body,
         title=title,

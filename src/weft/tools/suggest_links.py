@@ -39,8 +39,10 @@ def register(mcp: MCPServer, vault: Vault) -> None:
     ) -> list[dict[str, Any]]:
         """Rank existing notes as [[wikilink]] candidates for a note or draft text.
 
-        Give exactly one of note_path or text. Each candidate comes with a
-        score (its shared words, each weighted by how rare it is in the vault,
+        Give exactly one of note_path or text. When two notes share a name,
+        the candidate carries its folder so the link points at the ranked
+        note. Each candidate comes with a score (its shared words, each
+        weighted by how rare it is in the vault,
         so boilerplate every note has counts for almost nothing) and the shared
         words, most telling first. Notes the input already links to are left
         out. Nothing is written; you decide which links to insert.

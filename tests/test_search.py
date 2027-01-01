@@ -6,6 +6,8 @@
 
 import pytest
 
+from weft import reading
+from weft.scrub import scrub
 from weft.search import SNIPPET_MAX_CHARS, query_terms, score_text, search, snippet_for
 from weft.vault import Vault
 
@@ -130,7 +132,108 @@ def test_badly_encoded_note_does_not_break_search(search_vault, vault_dir):
     assert "notes/latin1.md" in paths
 
 
-def test_snippet_is_scrubbed():
+def test_snippet_is_scrubbed(search_vault, vault_dir):
     """A note never captured through Weft can't leak a secret via a snippet."""
-    text = "GitHub PAT for the POC:\ngithub_pat_11ABCDEFG0123456789_abcdefghij\n"
-    assert snippet_for(text, ["github"]) == "GitHub PAT for the POC:\n[REDACTED:credential]"
+    (vault_dir / "pat.md").write_text(
+        "GitHub PAT for the POC:\ngithub_pat_11ABCDEFG0123456789_abcdefghij\n"
+    )
+    [hit] = search(search_vault, "github")
+    assert hit.snippet == "GitHub PAT for the POC:\n[REDACTED:credential]"
+    assert hit.score == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "query", "snippet"),
+    [
+        # Two lines cut from the middle look harmless; only the whole file
+        # shows that they belong to a key or follow a password label.
+        (
+            "-----BEGIN PRIVATE KEY-----\nMII\nfalcon\nQqZz\n-----END PRIVATE KEY-----\nfalcon",
+            "falcon",
+            "falcon",
+        ),
+        ("a falcon password:\nhunter2abc\nend", "falcon", "a falcon [REDACTED:credential]\nend"),
+    ],
+)
+def test_multi_line_secrets_are_scrubbed_before_the_cut(vault_dir, text, query, snippet):
+    """The snippet comes from the scrubbed file, not from two scrubbed lines."""
+    (vault_dir / "note.md").write_text(text)
+    [hit] = search(Vault(vault_dir), query)
+    assert (hit.snippet, hit.score) == (snippet, 1)
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["redacted", "credential", "email", "[REDACTED:credential]", "redacted:email] [", "category"],
+)
+def test_redaction_markers_are_not_searchable(vault_dir, query):
+    """A marker, or the report in a captured note's frontmatter, is not content."""
+    (vault_dir / "captured.md").write_text(
+        '---\ntitle: "[REDACTED:email] wrote"\nredactions:\n'
+        '  - { category: "credential", count: 1 }\n---\n\nsk-abc123XYZ99 bob@acme.com\n'
+    )
+    assert not search(Vault(vault_dir), query)
+
+
+def test_words_that_also_appear_in_markers_are_still_found(vault_dir):
+    """Only the marker is ignored, not a note about credentials."""
+    (vault_dir / "note.md").write_text("Rotate every credential. Key: sk-abc123XYZ99")
+    [hit] = search(Vault(vault_dir), "credential")
+    assert hit.score == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "terms", "expected"),
+    [
+        ("---\ntitle: falcon\n---\nIntro\nA falcon up\nEnd", ["falcon"], "A falcon up\nEnd"),
+        ("---\ntitle: falcon\n---\nIntro", ["falcon"], "title: falcon\n---"),
+        # "İ" is two characters once lowercased, and U+2028 is a line break to
+        # splitlines() only: both used to move the snippet to another line.
+        ("İİİİİİİİ\nfalcon\nEnd\nmore", ["falcon"], "falcon\nEnd"),
+        ("one\u2028two\nfalcon\nEnd", ["falcon"], "falcon\nEnd"),
+        ("one\r\nfalcon\r\nEnd", ["falcon"], "falcon\nEnd"),
+        ("ΟΔΟΣ", query_terms("οδοσ"), "ΟΔΟΣ"),
+        ("İstanbul", query_terms("İSTANBUL"), "İstanbul"),
+    ],
+)
+def test_snippet_shows_the_right_line(text, terms, expected):
+    """Body before frontmatter, and positions that hold in the text they cut."""
+    assert snippet_for(text, terms) == expected
+
+
+@pytest.mark.parametrize("before", [0, 50, 200, 233, 234, 235, 5000])
+@pytest.mark.parametrize("after", [0, 5000])
+def test_match_far_along_a_long_line_is_in_the_snippet(before, after):
+    """Notes pasted as one paragraph still show why they matched."""
+    snippet = snippet_for("intro\n" + "x " * (before // 2) + "falcon" + " y" * after, ["falcon"])
+    assert "falcon" in snippet
+    assert len(snippet) <= SNIPPET_MAX_CHARS
+
+
+def test_fold_keeps_every_position():
+    """Folding is one character for one, for every character there is."""
+    everything = "".join(map(chr, range(0x110000)))
+    assert len(reading.fold(everything)) == len(everything)
+
+
+def test_skipping_notes_without_a_term_never_changes_the_answer(vault_dir, monkeypatch):
+    """The raw-text shortcut must give exactly what searching every scrubbed note gives."""
+    text = (
+        "ΟΔΟΣ İstanbul Falcon password: hunter2abc, mail bob@acme.com\n"
+        "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----: hunter2abc\n"
+        "密码：我的口令123，然后 sk-abc123XYZ99 知识管理 call 555-123-4567 x"
+    )
+    (vault_dir / "raw.md").write_text(text)
+    (vault_dir / "scrubbed.md").write_text(scrub(text).scrubbed_text)
+    sources = (text, scrub(text).scrubbed_text)
+    queries = {s[i : i + n] for s in sources for i in range(len(s)) for n in (1, 3, 6)}
+    vault = Vault(vault_dir)
+    fast = {query: search(vault, query) for query in queries}
+    monkeypatch.setattr("weft.search.read_notes", lambda v, containing: reading.read_notes(v))
+    assert {query: search(vault, query) for query in queries} == fast
+
+
+def test_a_word_split_by_an_invisible_character_is_found(vault_dir):
+    """The scrubber drops zero-width characters, so the shortcut must as well."""
+    (vault_dir / "zw.md").write_text("water\u200bmelon a@b.com", encoding="utf-8")
+    assert [hit.path for hit in search(Vault(vault_dir), "watermelon")] == ["zw.md"]

@@ -52,6 +52,7 @@ async def test_vault_info_reports_the_injected_vault(mcp_client, vault_dir):
         "root": str(vault_dir.resolve()),
         "is_obsidian_vault": True,
         "note_count": 3,
+        "notes_withheld": 0,
         "conventions_file": None,
     }
 

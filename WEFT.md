@@ -103,6 +103,8 @@ in a later layer, or in the agent's judgment).
   3. Write to the inbox folder with frontmatter (see §6). `inbox/` by default;
      `weft config set-inbox "<folder>"` points it at the vault's own inbox.
   4. Never overwrites: on collision, append `-2`, `-3`.
+  5. `hub` must name an existing note, and one whose name the scrubber would
+     change is refused.
 - **Note:** the agent supplies `source_type` and `title_hint` from its
   understanding of your message — the server just files deterministically.
 
@@ -110,9 +112,10 @@ in a later layer, or in the agent's judgment).
 - **In:** `{ query: string, limit?: number }` (default limit 10)
 - **Out:** `[{ path, snippet, score }]`
 - **Behavior:** case-insensitive full-text search over `*.md` in the vault,
-  ranked by simple term frequency. Snippet = ~2 lines around first match,
-  scrubbed before it is returned (the note may hold a secret the scrubber
-  would have caught at capture time).
+  ranked by simple term frequency. Snippet = ~2 lines around first match.
+  Matching runs on the scrubbed note with the markers taken out. If it ran on
+  the raw note, a hidden value could be guessed letter by letter from which
+  queries hit.
 
 ### `weft_suggest_links`
 - **In:** `{ note_path: string }` or `{ text: string }`
@@ -126,9 +129,14 @@ in a later layer, or in the agent's judgment).
 - **Why not auto-link:** linking is a judgment call → belongs in the agent.
 
 ### `weft_vault_info`
-- **In:** nothing. **Out:** `{ root, is_obsidian_vault, note_count, conventions_file }`
-- **Behavior:** reports which vault the server is bound to. Milestone 0's
+- **In:** nothing. **Out:** `{ root, is_obsidian_vault, note_count, notes_withheld, conventions_file }`
+- **Behavior:** reports which vault the server is bound to, and how many notes
+  are withheld because their path looks like it holds something sensitive. Milestone 0's
   proof-of-wiring tool, and the first call to make when something looks wrong.
+
+### Every tool
+- **Reads go through `reading.py`:** visible notes inside the vault only, whole
+  file, scrubbed.
 
 ### Resource `weft://conventions`
 - **What:** the vault's own `AGENTS.md` (frontmatter fields, folders, hubs),
@@ -218,6 +226,7 @@ weft/
     config.py             # WHERE is the vault (flag > env > user config)
     discovery.py          # read-only: vaults Obsidian already knows about
     vault.py              # safe filesystem boundary (path-escape guard, note listing)
+    reading.py            # the one place note text is read: whole file in, scrubbed text out
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
     cli.py                # `weft serve`, `weft config show|detect|set-vault|set-inbox`

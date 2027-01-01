@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from weft.capture import NoteMeta, capture, slugify
+from weft.search import search
 from weft.vault import PathEscapeError, Vault
 
 NOW = datetime(2026, 10, 14, 6, 45, 30, tzinfo=timezone.utc)
@@ -63,6 +64,15 @@ def test_capture_writes_note_with_frontmatter(vault, vault_dir):
     )
 
 
+@pytest.mark.parametrize(
+    "text", ["间歇跑 400、800、1600 米", "预算：800/400/1200", "Ratios 415, 555, 0132 again"]
+)
+def test_a_capture_never_gets_a_name_search_would_withhold(vault, text):
+    """Numbers joined by the slug's hyphens can look like a phone number."""
+    result = capture(vault, text, "thought", now=NOW)
+    assert [hit.path for hit in search(vault, text.split()[0][:3])] == [result.note_path]
+
+
 def test_title_defaults_to_first_line_of_body(vault, vault_dir):
     """Without a title_hint the first non-empty line becomes the title."""
     result = capture(vault, "\n\nFirst real line\nsecond", "thought", now=NOW)
@@ -92,6 +102,9 @@ def test_frontmatter_quotes_awkward_titles(vault, vault_dir):
     """Quotes and colons in a title cannot break the frontmatter."""
     result = capture(vault, "body", "thought", now=NOW, title_hint='He said "hi": ok')
     assert 'title: "He said \\"hi\\": ok"' in (vault_dir / result.note_path).read_text()
+
+
+_YAML_UNSAFE = "\x85\u2028\u2029\ufeff"
 
 
 def test_capture_never_overwrites(vault, vault_dir):
