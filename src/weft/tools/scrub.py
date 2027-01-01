@@ -24,7 +24,7 @@ def register(mcp: MCPServer, vault: Vault) -> None:  # pylint: disable=unused-ar
 
     @mcp.tool(name="weft_scrub")
     def weft_scrub(text: str) -> dict[str, Any]:
-        """Redact secrets, email addresses and phone numbers from ``text``.
+        """Redact secrets, emails, phone, ID and card numbers from ``text``.
 
         Returns the scrubbed text (with visible [REDACTED:...] markers) and a
         report of how many of each category were removed. The report never

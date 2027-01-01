@@ -65,9 +65,10 @@ Two layers. v0.1 ships layer 2; layer 1 is parked (see §8).
 
 | Category | Method | Marker |
 |---|---|---|
-| Credentials & secrets | Regex: `sk-…`, `ghp_…`, `github_pat_…`, `xox…`, `AKIA…`, `-----BEGIN … PRIVATE KEY-----`, bearer tokens; and `key: value` pairs whose key names a secret (`password`, `DB_PASSWORD`, `"clientSecret"`, `密码：`) and whose value looks like one, not a common placeholder (`required`, `${VAR}`) or simple code (`os.getenv(...)`, though a literal default inside it is redacted) | `[REDACTED:credential]` |
+| Credentials & secrets | Regex: known token formats (`sk-…`, GitHub, GitLab, Slack, AWS, Google, Stripe, Hugging Face, npm, Telegram, SendGrid, Linear, Supabase, Shopify, Twilio, age, Discord webhooks, JWT), private key blocks, bearer and Basic auth, `user:password@` in URLs, values named by a header, a command-line flag, a Wi-Fi QR code or a `.netrc` line; and `key: value` pairs whose key names a secret (`password`, `DB_PASSWORD`, `"clientSecret"`, `密码：`) and whose value looks like one, not a common placeholder (`required`, `${VAR}`) or simple code (`os.getenv(...)`, though a literal default inside it is redacted) | `[REDACTED:credential]` |
 | Email addresses | Regex | `[REDACTED:email]` |
-| Phone numbers | Regex (NA + international-ish) | `[REDACTED:phone]` |
+| Phone numbers | Structure: North American, Chinese, or a `+`/`00` prefix; other 10-12 digit numbers only after a word such as `phone` or `电话` | `[REDACTED:phone]` |
+| ID and card numbers | Chinese resident ID, payment card and IBAN numbers with a valid check digit | `[REDACTED:id_number]` |
 | Configured terms | User's `redact_terms` list (milestone 6, not built yet): company name, project codenames, team names, internal URLs | `[REDACTED:term]` |
 
 Markers are visible on purpose — you should *see* what was removed.
@@ -220,7 +221,9 @@ weft/
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
     cli.py                # `weft serve`, `weft config show|detect|set-vault|set-inbox`
-    scrub.py              # (milestone 1) hygiene layer, pure functions
+    scrub.py              # (milestone 1) hygiene layer, pure functions; the one entry point
+    scrub_labels.py       #   secrets found by their label: password: x, tables, headings
+    scrub_numbers.py      #   phone, ID card and payment card numbers
     capture.py            # (milestone 2) frontmatter + filename generation + inbox write
     search.py             # (milestone 3) term-frequency search, pure functions
     links.py              # (milestone 4) token-overlap link suggestions, pure functions
