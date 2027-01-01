@@ -39,7 +39,7 @@ Scrubbing is pattern matching and it is best effort. `scrubbed: true` in a note 
 - When something is redacted, the rest of the text stays as it was, except that Windows line endings become plain ones, zero-width characters are dropped and full-width letters become ASCII ones.
 - The agent sees your text before Weft does.
 
-Until these are fixed (Phase 3.5 in the [roadmap](#roadmap)), don't use Weft on a vault or text that holds work secrets.
+Use Weft on personal notes only for now. Work notes wait for `redact_terms` and excluded folders (Phase 4 in the [roadmap](#roadmap)).
 
 ## Setup
 
@@ -162,8 +162,8 @@ There is one inbox. Nexus's quick thoughts and Weft's captures both land in it, 
 
 ## Roadmap
 
-- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above.
-- **Phase 3.5, next:** make scrubbing and reads hold up (the gaps under [Privacy limits](#privacy-limits)), add a read-only `weft audit`, then dogfood on a personal-only vault.
+- **Now (0.1.0, not yet released):** milestones 0-4 and `weft://conventions`, as listed above, plus the Phase 3.5 privacy work: more secret formats, one scrubbed read path, strict input and `weft audit`.
+- **Next: the dogfood week** on a personal-only vault, following [docs/dogfood-week.md](docs/dogfood-week.md).
 - **Phase 4:** excluded folders and your own `redact_terms`, during the dogfood week (milestone 6); work notes only after that. The read fixes are in Phase 3.5, and `weft_read_note` comes after the week (Phase 5).
 - **Phase 5, shaped by that week:** a machine-readable contract in the vault's `AGENTS.md`, captures that arrive with links, and possibly append-only edits with previews.
 - **Later:** a benchmark before any cache, an evaluation of agent behavior, and a review prompt.
