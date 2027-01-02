@@ -38,7 +38,9 @@ _END = r"(?a:\b)"
 # where they do change what is shown.
 _CJK = "\u3000-\u9fff\uff00-\uffef"
 _INVISIBLE = re.compile(
-    rf"[\u200b\u2060\ufeff\u00ad]|(?<=[!-~{_CJK}])[\u200c\u200d]+"
+    rf"[\u200b\u2060-\u2064\ufeff\u00ad\u180e\u034f\u061c\u200e\u200f"
+    rf"\u202a-\u202e\u2066-\u2069\ufe00-\ufe0f]"
+    rf"|(?<=[!-~{_CJK}])[\u200c\u200d]+"
     rf"|(?<![\u200c\u200d])[\u200c\u200d]++(?=[!-~{_CJK}])"
 )
 
@@ -286,9 +288,21 @@ _RULES: tuple[tuple[str, re.Pattern[str], Callable[[re.Match[str]], bool]], ...]
 # What may stand between the words of a term: "Project Falcon" is also written
 # project-falcon, project_falcon, ProjectFalcon and Project%20Falcon, or broken
 # over two lines.
-_TERM_GAP = r"(?:[\s_-]|%20){0,20}"
+_TERM_GAP = r"(?:[\s_.+-]|%20){0,20}"
 # Markers left by the rules above. A term such as "email" must not match in one.
 _MARKER = r"\[REDACTED:\w+\]"
+
+
+def _word_pattern(word: str) -> str:
+    """``word`` as a pattern, each accented letter in either of its forms."""
+    parts = []
+    for char in unicodedata.normalize("NFC", word):
+        decomposed = unicodedata.normalize("NFD", char)
+        if decomposed == char:
+            parts.append(re.escape(char))
+        else:
+            parts.append(f"(?:{re.escape(char)}|{re.escape(decomposed)})")
+    return "".join(parts)
 
 
 @lru_cache(maxsize=16)
@@ -305,10 +319,13 @@ def _term_pattern(terms: tuple[str, ...]) -> re.Pattern[str] | None:
         if not words:
             continue
         alone = len(term) <= 3 and term.isascii() and term.isalnum()
-        # An accented letter is one character or two, depending on who typed it.
-        for form in ("NFC", "NFD"):
-            option = _TERM_GAP.join(re.escape(unicodedata.normalize(form, w)) for w in words)
-            options.append(rf"(?<![A-Za-z0-9]){option}(?![A-Za-z0-9])" if alone else option)
+        # An accented letter is one character or two, depending on who typed
+        # it, and one word may mix the two forms letter by letter.
+        option = _TERM_GAP.join(_word_pattern(word) for word in words)
+        if alone:
+            # A plural still names it: "AIs" and "CEOs" go too.
+            option = rf"(?<![A-Za-z0-9]){option}[sS]?(?![A-Za-z0-9])"
+        options.append(option)
     if not options:
         return None
     return re.compile(rf"{_MARKER}|({'|'.join(dict.fromkeys(options))})", re.IGNORECASE)

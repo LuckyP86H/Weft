@@ -26,7 +26,7 @@ from collections.abc import Iterator, Sequence
 from functools import lru_cache
 from pathlib import Path
 
-from weft.cache import ScrubbedNotes
+from weft.cache import ScrubbedNotes, version_of
 from weft.scrub import normalise, scrub
 from weft.vault import Vault, VaultError
 
@@ -92,7 +92,13 @@ def scrub_path(shown: str, terms: Sequence[str]) -> str:
     if suffix:  # ".md" is not the ending
         bare, dot = shown, ""
     names = [scrub(name, terms).scrubbed_text for name in (bare or suffix).split("/")]
-    return scrub("/".join(names) + dot, terms).scrubbed_text
+    joined = scrub("/".join(names) + dot, terms).scrubbed_text
+    if joined != shown:
+        return joined
+    # A term split by the folders themselves ("Project/Falcon.md") is still
+    # the term: the separator is the filesystem's, not the writer's prose.
+    spaced = scrub(" ".join(names), terms).scrubbed_text
+    return spaced + dot if spaced != " ".join(names) else joined
 
 
 def _is_withheld(vault: Vault, path: Path) -> bool:
@@ -184,8 +190,20 @@ def _read_scrubbed(
         if not any(term in folded for term in containing):
             return None
     text = scrub(raw, terms).scrubbed_text
-    _CACHE.put(path, terms, status, text)
+    # Only keep it if the file is still the one that was read: an edit during
+    # the scrub would otherwise be cached under the old version.
+    try:
+        unchanged = version_of(os.lstat(path)) == version_of(status)
+    except OSError:
+        unchanged = False
+    if unchanged:
+        _CACHE.put(path, terms, status, text)
     return text
+
+
+def clear_cache() -> None:
+    """Forget every scrubbed note kept in memory (benchmarks, tests)."""
+    _CACHE.clear()
 
 
 def _unchanged_since(path: Path, moment: float) -> bool:

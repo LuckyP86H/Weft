@@ -184,9 +184,26 @@ def remove_excluded(config_path: Path, paths: Sequence[str]) -> list[str]:
     )
 
 
+def _stored(config_path: Path, key: str) -> list[str]:
+    """The stored list, validated and normalised the way reads see it.
+
+    A hand-edited entry ("Project  Falcon", "Security/", a duplicate in
+    another case) must not survive a write unchanged: it would count twice,
+    refuse removal by its normal spelling, or keep the server from starting.
+    """
+    validate = _validate_term if key == "redact_terms" else (
+        lambda path: _validate_excluded(path, f"config file {config_path}")
+    )
+    merged: dict[str, str] = {}
+    for value in read_user_config(config_path).get(key, []):
+        checked = validate(value)
+        merged.setdefault(checked.casefold(), checked)
+    return list(merged.values())
+
+
 def _add(config_path: Path, key: str, values: list[str]) -> list[str]:
     """Add to a list setting, skipping what is there already in another case."""
-    merged = {value.casefold(): value for value in read_user_config(config_path).get(key, [])}
+    merged = {value.casefold(): value for value in _stored(config_path, key)}
     for value in values:
         merged.setdefault(value.casefold(), value)
     _save_key(config_path, key, list(merged.values()))
@@ -198,7 +215,7 @@ def _remove(
 ) -> list[str]:
     """Remove from a list setting. All of ``values`` must be in it, or nothing changes:
     a typo would otherwise look like success."""
-    stored = read_user_config(config_path).get(key, [])
+    stored = _stored(config_path, key)
     wanted = {validate(value).casefold() for value in values}
     if missing := wanted - {value.casefold() for value in stored}:
         raise ConfigError(f"{len(missing)} of these are not in {key}. Nothing was changed.")
@@ -267,7 +284,8 @@ def resolve_vault(
 
 
 def _validate_inbox_dir(value: str, source: str) -> str:
-    path = PurePath(value.strip())
+    # A Windows spelling typed on any system means the same folder.
+    path = PurePath(value.strip().replace("\\", "/"))
     if not path.parts or path.is_absolute() or ".." in path.parts:
         raise ConfigError(
             f"Inbox folder from {source} must be a folder inside the vault, "
@@ -290,7 +308,8 @@ def _validate_term(term: str) -> str:
 
 
 def _validate_excluded(value: str, source: str) -> str:
-    path = PurePath(value.strip())
+    # A Windows spelling typed on any system means the same folder.
+    path = PurePath(value.strip().replace("\\", "/"))
     if not path.parts or path.is_absolute() or ".." in path.parts:
         raise ConfigError(
             f"An excluded path from {source} must be a folder or note inside the vault, "

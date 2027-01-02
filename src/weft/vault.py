@@ -76,7 +76,9 @@ class Vault:
         self.root = root
         self.excluded = tuple(excluded)
         self.redact_terms = tuple(redact_terms)
-        self._excluded_keys = tuple(_path_key(path).strip("/") for path in self.excluded)
+        self._excluded_keys = tuple(
+            _path_key(path.replace("\\", "/")).strip("/") for path in self.excluded
+        )
 
     def resolve(self, relative: str | Path) -> Path:
         """Map a vault-relative path to an absolute one, refusing escapes.
@@ -88,10 +90,17 @@ class Vault:
             raise PathEscapeError(f"Path escapes the vault: {relative}")
         return candidate
 
+    def is_excluded(self, relative: str) -> bool:
+        """True when a vault-relative path is left out, for display decisions."""
+        return self._is_excluded(self.root / relative)
+
     def _is_excluded(self, path: Path) -> bool:
         """True for an excluded path and everything under it."""
         key = _path_key(path.relative_to(self.root).as_posix())
-        return any(key == under or key.startswith(f"{under}/") for under in self._excluded_keys)
+        return any(
+            key in (under, f"{under}.md") or key.startswith(f"{under}/")
+            for under in self._excluded_keys
+        )
 
     def _is_visible(self, path: Path) -> bool:
         """True for a path inside the vault that is neither hidden nor excluded.
@@ -105,6 +114,24 @@ class Vault:
             and not any(part.startswith(".") for part in path.relative_to(self.root).parts)
             and not self._is_excluded(path)
         )
+
+    def excluded_missing(self) -> list[str]:
+        """Excluded entries that match nothing in the vault: likely typos.
+
+        Compared the way exclusion itself compares (no case, one accent
+        form, ``.md`` optional), so a working entry is never reported.
+        """
+        present = set()
+        for folder, subfolders, files in self.root.walk():
+            for name in subfolders + files:
+                key = _path_key((folder / name).relative_to(self.root).as_posix())
+                present.add(key)
+                present.add(key.removesuffix(".md"))
+        return [
+            entry
+            for entry, key in zip(self.excluded, self._excluded_keys, strict=True)
+            if key.removesuffix(".md") not in present
+        ]
 
     def locate(self, relative: str | Path) -> Path | None:
         """The real path of a visible file, or None for anything else.

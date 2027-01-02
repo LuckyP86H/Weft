@@ -1,6 +1,6 @@
 """How long do search and link suggestions take? ``uv run python scripts/benchmark.py 1000``
 
-Builds a made-up vault in a temporary folder, half English and half Chinese,
+Builds a made-up vault in a temporary folder, mostly English with some Chinese,
 and times each call twice: the first scrubs the notes, the second finds them in
 memory. Run it before and after a change to ``scrub``, ``reading``, ``search``
 or ``links``.
@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from weft import cache
+from weft.reading import clear_cache
 from weft.links import suggest_links
 from weft.search import search
 from weft.vault import Vault
@@ -29,7 +30,8 @@ def build(folder: Path, count: int) -> None:
         area = folder / f"area {i % 20}"
         area.mkdir(exist_ok=True)
         start = pick.randrange(len(source) - 2500)
-        text = f"---\ntitle: note {i}\n---\n{source[start:start + 2500]}\n{CHINESE * 8}rare{i}\n"
+        body = source[start : start + 2500]
+        text = f"---\ntitle: note {i}\n---\n{body}\n{CHINESE * 8}rare{i:05d}\n"
         (area / f"note {i}.md").write_text(text, encoding="utf-8")
 
 
@@ -38,13 +40,14 @@ def main() -> None:
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 500
     cache.SETTLE_NS = 0  # the notes are seconds old, which would keep them out
     calls = {
-        "search, rare word": lambda vault: search(vault, "rare7"),
+        "search, rare word": lambda vault: search(vault, "rare00007"),
         "search, common word": lambda vault: search(vault, "weft"),
         "suggest links": lambda vault: suggest_links(vault, text="缓存 scrubber"),
     }
     print(f"{count} notes              first   again")
     for name, call in calls.items():
         with tempfile.TemporaryDirectory() as folder:
+            clear_cache()  # each call starts cold, as a fresh server would
             build(Path(folder), count)
             vault = Vault(Path(folder))
             took = []

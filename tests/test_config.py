@@ -300,3 +300,13 @@ def test_a_broken_terms_list_stops_weft_without_quoting_it(tmp_path, stored):
     with pytest.raises(ConfigError) as refused:
         read_redact_terms(cfg)
     assert "falcon" not in str(refused.value)
+
+
+def test_a_hand_edited_list_is_normalised_on_the_next_write(tmp_path):
+    """Duplicates and odd spacing must not survive, or removal by name fails."""
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"redact_terms": ["Project  Falcon", "project falcon"],
+                               "excluded": ["Security/", "security"]}))
+    assert add_redact_terms(cfg, ["Acme"]) == 2
+    assert read_redact_terms(cfg) == ("Project Falcon", "Acme")
+    assert remove_excluded(cfg, ["Security"]) == []

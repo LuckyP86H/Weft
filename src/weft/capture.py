@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
@@ -268,7 +269,16 @@ def capture(  # pylint: disable=too-many-arguments,too-many-locals
         words = [word for word in slug.split("-") if not word.isdigit()]
         filename = f"{now:%Y-%m-%d-%H%M}-{'-'.join(words) or 'note'}.md"
         if scrub_path(filename, vault.redact_terms) != filename:
-            filename = f"{now:%Y-%m-%d-%H%M}-note.md"
+            # Even the fallback can hold a term ("2027", "note"): keep trying
+            # names until one is clean, so the returned path never gives it away.
+            for stem in (f"{now:%Y-%m-%d-%H%M}-note", "note", "capture", "untitled"):
+                if scrub_path(f"{stem}.md", vault.redact_terms) == f"{stem}.md":
+                    filename = f"{stem}.md"
+                    break
+            else:
+                filename = f"{secrets.token_hex(6)}.md"
+                while scrub_path(filename, vault.redact_terms) != filename:
+                    filename = f"{secrets.token_hex(6)}.md"
     content = render_note(
         body,
         title=title,

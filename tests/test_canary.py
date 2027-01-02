@@ -74,6 +74,11 @@ def _planted(tmp_path):
     (root / f"zebra {SECRETS[3]}.md").write_text("zebra topic", encoding="utf-8")
     (root / "Private" / "deep" / "x.md").write_text("zebra excluded-canary", encoding="utf-8")
     (root / "Roadmap project-nightjar.md").write_text("zebra roadmap", encoding="utf-8")
+    (root / "Project").mkdir()
+    (root / "Project" / "Nightjar.md").write_text("zebra split path", encoding="utf-8")
+    (root / "escaped.md").write_text(
+        '---\ntitle: "Project \\u004eightjar"\n---\nzebra escaped', encoding="utf-8"
+    )
     (root / "terms.md").write_text("\n".join(f"zebra {form}" for form in TERM_FORMS), "utf-8")
     settings = {"redact_terms": TERMS, "excluded": ["Private"]}
     (tmp_path / "config.json").write_text(json.dumps(settings), encoding="utf-8")

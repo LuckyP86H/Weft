@@ -13,8 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from weft.reading import note_counts
-from weft.scrub import scrub
+from weft.reading import note_counts, scrub_path
 from weft.vault import Vault
 
 
@@ -35,7 +34,7 @@ def register(mcp: MCPServer, vault: Vault) -> None:
         """
         total, withheld = note_counts(vault)
         info = asdict(vault.info(note_count=total))
-        info["root"] = scrub(info["root"], vault.redact_terms).scrubbed_text
+        info["root"] = scrub_path(info["root"], vault.redact_terms)
         info["notes_withheld"] = withheld
         info["paths_excluded"] = len(vault.excluded)
         return info

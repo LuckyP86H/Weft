@@ -34,7 +34,7 @@ from weft.discovery import detect_vaults, obsidian_registry_path
 from weft.doctor import OK, PROBLEM, client_setup, run_checks, server_command
 from weft.reading import scrub_path
 from weft.server import build_server
-from weft.vault import Vault
+from weft.vault import Vault, VaultError
 
 
 _RESTART = "Restart the Claude app, or its weft server, to use it."
@@ -60,9 +60,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print the report as JSON, for a script or a weekly check",
     )
 
-    sub.add_parser(
+    doctor_parser = sub.add_parser(
         "doctor", help="check the setup and print what to paste into a Claude app (changes nothing)"
     )
+    doctor_parser.add_argument("--vault", help="vault directory (overrides env and config file)")
 
     config = sub.add_parser("config", help="inspect or change Weft's settings")
     config_sub = config.add_subparsers(dest="config_command", required=True)
@@ -101,7 +102,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "audit":
             return _audit(args.vault, show_paths=args.show_paths, as_json=args.json)
         if args.command == "doctor":
-            return _doctor()
+            return _doctor(args.vault)
         return _config(args)
     except ConfigError as exc:
         print(f"weft: {exc}", file=sys.stderr)
@@ -124,7 +125,14 @@ def _serve(cli_vault: str | None) -> int:
     vault, resolved, config_path = _open_vault(cli_vault)
     inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
     if problem := inbox_problem(vault, inbox_dir):
-        raise ConfigError(f"Captures can't go to {inbox_dir}/: {problem}. See: weft doctor")
+        shown = "..." if vault.is_excluded(inbox_dir) else scrub_path(inbox_dir, vault.redact_terms)
+        raise ConfigError(f"Captures can't go to {shown}/: {problem}. See: weft doctor")
+    for missing in vault.excluded_missing():
+        print(
+            f"weft: warning: excluded {scrub_path(missing, vault.redact_terms)} "
+            "matches nothing in the vault; is it spelled right? See: weft doctor",
+            file=sys.stderr,
+        )
     print(
         f"weft: serving vault {resolved.path} (from {resolved.source}), "
         f"capturing into {inbox_dir}/, {len(vault.redact_terms)} term(s) of your own redacted, "
@@ -176,17 +184,23 @@ def _audit(cli_vault: str | None, *, show_paths: bool, as_json: bool = False) ->
     return 2 if findings else 0
 
 
-def _doctor() -> int:
+def _doctor(cli_vault: str | None = None) -> int:
     """Print the checks. Exit code 0: Weft can serve, 1: something must be fixed first."""
     sys.stdout.reconfigure(errors="backslashreplace")
     problems = 0
-    for check in run_checks(os.environ, user_config_path(must_exist=True)):
+    for check in run_checks(os.environ, user_config_path(must_exist=True), cli_vault):
         problems += check.status == PROBLEM
         label = "ok" if check.status == OK else check.status.upper()
         print(f"{label:8} {check.text}")
     if problems:
         return 1
-    print(f"\nTo connect a client:\n{client_setup(server_command())}")
+    command = server_command()
+    if cli_vault:
+        command = [*command, "--vault", str(Path(cli_vault).expanduser().resolve())]
+    env = {name: os.environ[name] for name in ("WEFT_VAULT", "WEFT_CONFIG") if name in os.environ}
+    if cli_vault:
+        env.pop("WEFT_VAULT", None)
+    print(f"\nTo connect a client:\n{client_setup(command, env)}")
     return 0
 
 
@@ -203,14 +217,19 @@ def _config(args: argparse.Namespace) -> int:
     if args.config_command == "set-vault":
         stored = save_vault_path(user_config_path(), Path(args.path))
         print(f"Saved vault: {stored}")
+        _warn_if_broken()
     elif args.config_command == "set-inbox":
         stored = save_inbox_dir(user_config_path(), args.folder)
         print(f"Saved inbox folder: {stored}/")
+        _warn_if_broken()
     elif args.config_command == "show":
         vault, resolved, config_path = _open_vault(None)
         inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
-        print(f"{resolved.path}\n  from {resolved.source}\n  captures go to {inbox_dir}/")
-        print(f"  left out: {', '.join(vault.excluded) or 'nothing'}")
+        shown_root = scrub_path(str(resolved.path), vault.redact_terms)
+        shown_inbox = scrub_path(inbox_dir, vault.redact_terms)
+        print(f"{shown_root}\n  from {resolved.source}\n  captures go to {shown_inbox}/")
+        shown = ", ".join(scrub_path(path, vault.redact_terms) for path in vault.excluded)
+        print(f"  left out: {shown or 'nothing'}")
         print(f"  your own redact_terms: {len(vault.redact_terms)}")
         if args.terms:
             print("\n".join(f"    {term}" for term in vault.redact_terms))
@@ -218,10 +237,13 @@ def _config(args: argparse.Namespace) -> int:
         change = add_redact_terms if args.config_command == "add-term" else remove_redact_terms
         count = change(user_config_path(), args.terms or _ask_for_terms())
         print(f"Saved: {count} term(s) in redact_terms. {_RESTART}")
+        _warn_if_broken()
     elif args.config_command in ("exclude", "include"):
         change = add_excluded if args.config_command == "exclude" else remove_excluded
         left_out = change(user_config_path(), args.paths)
-        print(f"Left out now: {', '.join(left_out) or 'nothing'}. {_RESTART}")
+        shown = ", ".join(scrub_path(path, _terms()) for path in left_out)
+        print(f"Left out now: {shown or 'nothing'}. {_RESTART}")
+        _warn_if_broken()
     elif args.config_command == "detect":
         vaults = detect_vaults(obsidian_registry_path())
         if not vaults:
@@ -229,3 +251,37 @@ def _config(args: argparse.Namespace) -> int:
         for vault in vaults:
             print(vault)
     return 0
+
+
+def _terms() -> tuple[str, ...]:
+    try:
+        return read_redact_terms(user_config_path(must_exist=True))
+    except ConfigError:
+        return ()
+
+
+def _warn_if_broken() -> None:
+    """Say now, while the user has context, if a saved setting breaks serving.
+
+    A term matching the inbox, an excluded inbox or a mistyped exclusion
+    otherwise surfaces only as a server that refuses to start, or never.
+    """
+    try:
+        vault, _, config_path = _open_vault(None)
+    except (ConfigError, VaultError):
+        return  # no vault yet: doctor names that when it matters
+    inbox_dir = read_inbox_dir(config_path) or INBOX_DIR
+    if problem := inbox_problem(vault, inbox_dir):
+        shown = "..." if vault.is_excluded(inbox_dir) else scrub_path(inbox_dir, vault.redact_terms)
+        print(
+            f"weft: warning: captures can't go to {shown}/: {problem}. "
+            "The server will refuse to start until this is fixed.",
+            file=sys.stderr,
+        )
+    for missing in vault.excluded_missing():
+        shown = scrub_path(missing, vault.redact_terms)
+        print(
+            f"weft: warning: excluded {shown} matches nothing in the vault; "
+            "is it spelled right? It is saved anyway, for a folder still to come.",
+            file=sys.stderr,
+        )

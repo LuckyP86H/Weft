@@ -66,3 +66,20 @@ def test_empty_terms_are_ignored():
     result = scrub("unchanged text", terms=["", ""])
     assert result.scrubbed_text == "unchanged text"
     assert not result.redactions
+
+
+@pytest.mark.parametrize(
+    ("term", "text"),
+    [
+        ("Project Falcon", "Project.Falcon and Project+Falcon"),
+        ("résumé", "re\u0301sumé and résumé"),  # mixed NFC/NFD letters
+        ("AI", "AIs everywhere"),  # plural of a short term
+        ("Falcon", "Fal\u2063con"),  # invisible separator
+    ],
+)
+def test_more_spellings_of_a_term(term, text):
+    """Dots, pluses, mixed accents, plurals and invisibles still name it."""
+    result = scrub(text, [term])
+    assert result.redactions
+    assert "alcon" not in result.scrubbed_text
+    assert "AIs" not in result.scrubbed_text

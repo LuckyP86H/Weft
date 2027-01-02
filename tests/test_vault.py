@@ -226,3 +226,17 @@ def test_an_excluded_path_does_not_exist_for_weft(vault_dir):
         vault.create_unique("Security/new", "x.md", "x")
     audited = {path.name for path in vault.iter_all_text()}
     assert "b.md" in audited, "the owner's audit still looks there: the folder syncs"
+
+
+def test_excluded_without_md_and_with_backslashes(vault_dir):
+    """``Journal/Private`` hides the note; a Windows spelling means the same."""
+    (vault_dir / "Journal").mkdir()
+    (vault_dir / "Journal" / "Private.md").write_text("x")
+    (vault_dir / "Private").mkdir()
+    (vault_dir / "Private" / "deep.md").write_text("x")
+    vault = Vault(vault_dir, excluded=["Journal/Private", "Private\\deep.md"])
+    shown = {path.relative_to(vault_dir).as_posix() for path in vault.iter_notes()}
+    assert "Journal/Private.md" not in shown
+    assert "Private/deep.md" not in shown
+    assert vault.excluded_missing() == []
+    assert Vault(vault_dir, excluded=["Secruity", "notes"]).excluded_missing() == ["Secruity"]

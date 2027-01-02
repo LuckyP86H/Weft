@@ -55,7 +55,7 @@ uv run weft config show
 uv run weft doctor                         # checks all of it, prints what to paste into Claude
 ```
 
-`weft doctor` says what is wrong and what to do about it, or prints the exact command and JSON that connect Claude Code and Claude Desktop. It also counts your captures. It changes nothing.
+`weft doctor` says what is wrong and what to do about it, or prints the exact command and JSON that connect Claude Code and Claude Desktop — including `WEFT_VAULT`/`WEFT_CONFIG` when only your terminal has them, so the pasted setup serves the same vault with the same privacy settings. `weft doctor --vault <path>` checks that vault instead. It also counts your captures. It changes nothing.
 
 ### Where is my vault?
 
@@ -80,8 +80,8 @@ uv run weft config show --terms                            # all settings; witho
 
 `remove-term` and `include` undo them. Restart the Claude app afterwards: the server reads its settings when it starts.
 
-- "Project Falcon" also covers `project-falcon`, `PROJECT_FALCON`, `ProjectFalcon` and the two words on two lines. "Acme" also covers `acme_prod` and `AcmeCorp`. A term of up to three ASCII letters or digits has to stand alone, so "AI" doesn't turn "said" into a marker.
-- A note with a term in its path is withheld from every result, like one with an email address in its name. `weft doctor` says how many there are.
+- "Project Falcon" also covers `project-falcon`, `PROJECT_FALCON`, `ProjectFalcon`, `Project.Falcon`, `Project+Falcon` and the two words on two lines. "Acme" also covers `acme_prod` and `AcmeCorp`. A term of up to three ASCII letters or digits has to stand alone (a plural still counts), so "AI" doesn't turn "said" into a marker, but "AIs" goes.
+- A note with a term in its path is withheld from every result — including split by folders, as in `Project/Falcon.md` — like one with an email address in its name. `weft doctor` says how many there are. Excluding `Journal/Private` also hides `Journal/Private.md`, and `weft config exclude` warns at once when a path matches nothing in the vault, so a typo doesn't look like success.
 - Both lists live in `~/.config/weft/config.json`, never in the vault: if you sync or publish the vault, the list would give away the very words it hides.
 - `weft audit` still checks excluded folders, because they sync too. It doesn't report your terms.
 

@@ -20,6 +20,7 @@ every note that had one removed.
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 
 from weft.reading import REDACTION_MARKER, body_start, fold, name_key, read_notes
@@ -44,7 +45,7 @@ class SearchHit:
 
 def query_terms(query: str) -> list[str]:
     """Split a query into unique lowercase terms, keeping their order."""
-    return list(dict.fromkeys(fold(query).split()))
+    return list(dict.fromkeys(fold(unicodedata.normalize("NFC", query)).split()))
 
 
 def _matchable(scrubbed: str) -> str:

@@ -135,8 +135,9 @@ in a later layer, or in the agent's judgment).
 - **In:** `{ days?: number, limit?: number }` (defaults 7 and 20)
 - **Out:** `[{ path, title, date, dated_by, source_type }]`, newest first
 - **Behavior:** a note's date is the `created` field in its frontmatter, or the
-  file's last change when it has none (`dated_by` says which). Files that
-  haven't changed in the period are not read.
+  file's last change when it has none (`dated_by` says which). Every shareable
+  note is checked, because a `created` date can be newer than a preserved file
+  time; dates more than a day in the future are left out.
 - **Why:** search needs a word to look for; "what did I capture this week?" has
   none. It is also what a weekly review starts from.
 
@@ -177,7 +178,9 @@ in a later layer, or in the agent's judgment).
 - Checks what a client would run into: the Python version, the vault, the inbox
   (without writing to it), withheld notes, and settings that only this terminal
   has. Then it prints the command and JSON to paste into Claude Code and Claude
-  Desktop, and counts the captures (notes, days, in Chinese), which is what the
+  Desktop — carrying `WEFT_VAULT`/`WEFT_CONFIG` when only the terminal has
+  them, or `--vault` when doctor was given one — and counts the captures
+  (notes, days, in Chinese), which is what the
   definition of done in §9 asks for. Exit code 1 when something must be fixed.
 
 ### Resource `weft://conventions`

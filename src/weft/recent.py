@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from weft.reading import body_start, read_notes
+from weft.scrub import scrub
 from weft.vault import Vault
 
 DEFAULT_DAYS = 7
@@ -45,11 +46,13 @@ class CaptureCounts:
     in_chinese: int
 
 
-def frontmatter_fields(text: str) -> dict[str, str]:
+def frontmatter_fields(text: str, terms: tuple[str, ...] = ()) -> dict[str, str]:
     """The one-line ``key: value`` fields at the top of a note, unquoted.
 
     Not a YAML parser: lists and nested values are left out, and that is all
-    the two functions below need.
+    the two functions below need. Unquoting can undo an escape the scrubber
+    could not see through (``"\\u0046alcon"``), so every value is scrubbed
+    again after it is decoded.
     """
     fields = {}
     for key, value in _FIELD.findall(text[: body_start(text)]):
@@ -58,7 +61,8 @@ def frontmatter_fields(text: str) -> dict[str, str]:
                 value = str(json.loads(value))
             except ValueError:
                 value = value.strip('"')
-        fields[key] = value.strip("'") if value[0:1] == "'" else value
+        value = value.strip("'") if value[0:1] == "'" else value
+        fields[key] = scrub(value, terms).scrubbed_text
     return fields
 
 
@@ -75,16 +79,18 @@ def recent_notes(
 ) -> list[RecentNote]:
     """Notes dated within the last ``days`` days, newest first.
 
-    A file that has not changed since then can't have been created since then,
-    so it is not read. That keeps this quick in a big vault.
+    Every shareable note is read (from memory when unchanged): a ``created``
+    field can be newer than the file's preserved modification time, so the
+    file time alone cannot rule a note out. A date more than a day in the
+    future is a typo or a skewed clock, not a recent note.
     """
     since = now - timedelta(days=days)
     dated: list[tuple[datetime, str, RecentNote]] = []
-    for path, text in read_notes(vault, changed_since=since.timestamp()):
-        fields = frontmatter_fields(text)
+    for path, text in read_notes(vault):
+        fields = frontmatter_fields(text, vault.redact_terms)
         created = _created(fields)
         when = created or _modified(path)
-        if when is None or when < since:
+        if when is None or when < since or when > now + timedelta(days=1):
             continue
         shown = path.relative_to(vault.root).as_posix()
         note = RecentNote(
@@ -110,7 +116,7 @@ def _modified(path: Path) -> datetime | None:
 def _captures(vault: Vault) -> Iterator[tuple[datetime, str]]:
     """When each captured note was made, and its body."""
     for _, text in read_notes(vault, containing=("source_type:",)):
-        fields = frontmatter_fields(text)
+        fields = frontmatter_fields(text, vault.redact_terms)
         created = _created(fields)
         if created and fields.get("scrubbed") == "true" and "source_type" in fields:
             yield created, text[body_start(text) :]

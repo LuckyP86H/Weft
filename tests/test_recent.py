@@ -65,3 +65,24 @@ def test_captures_are_counted_as_the_dogfood_guide_asks(tmp_path):
         capture(vault, text, "thought", now=NOW + timedelta(days=day), meta=NoteMeta())
     _put(tmp_path, "mine.md", "---\ncreated: 2026-12-30\nsource_type: book\n---\n我的")
     assert count_captures(vault) == CaptureCounts(notes=4, days=3, in_chinese=2)
+
+
+def test_an_escaped_title_is_scrubbed_after_unquoting(tmp_path):
+    """``"\\u0046alcon"`` must not decode back into the term it hides."""
+    _put(
+        tmp_path,
+        "x.md",
+        '---\ntitle: "Project \\u0046alcon"\ncreated: 2026-12-31\n'
+        'source_type: "bob\\u0040example.com"\n---\nbody',
+    )
+    found = recent_notes(Vault(tmp_path, redact_terms=["Project Falcon"]), now=NOW)
+    assert found[0].title == "[REDACTED:term]"
+    assert "example.com" not in (found[0].source_type or "")
+
+
+def test_created_wins_over_a_preserved_old_file_time(tmp_path):
+    """A restored note keeps its old mtime; its created date still counts."""
+    _put(tmp_path, "x.md", "---\ncreated: 2026-12-31\n---\nbody", days_ago=90)
+    _put(tmp_path, "future.md", "---\ncreated: 2999-01-01\n---\nbody")
+    found = recent_notes(Vault(tmp_path), now=NOW)
+    assert [note.path for note in found] == ["x.md"]

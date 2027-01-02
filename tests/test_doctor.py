@@ -33,7 +33,7 @@ def test_a_good_setup_has_no_warnings(config, vault_dir):
     text = "\n".join(text for _, text in checks)
     assert str(vault_dir.resolve()) in text
     assert "Inbox: inbox/" in text
-    assert "Notes: 4" in text
+    assert "Notes Weft can see: 4" in text
     assert "1 note(s) on 1 day(s), 1 with Chinese text" in text
     assert sorted(vault_dir.rglob("*")) == before, "doctor writes nothing"
 
@@ -96,6 +96,8 @@ def test_the_client_command_has_the_full_path(tmp_path):
     python = str(folder / "python")
     assert doctor.server_command(python) == [python, "-m", "weft", "serve"]
     (folder / "weft").write_text("")
+    assert doctor.server_command(python) == [python, "-m", "weft", "serve"], "not executable"
+    (folder / "weft").chmod(0o755)
     command = doctor.server_command(python)
     assert command == [str(folder / "weft"), "serve"]
     shown = doctor.client_setup(command).splitlines()
@@ -142,4 +144,25 @@ def test_an_inbox_the_agent_may_not_see_is_refused(
     (add_redact_terms if setting == "term" else add_excluded)(config, [value])
     assert main([command]) == 1
     printed = capsys.readouterr()
-    assert "Falcon notes/in/: " in printed.out + printed.err
+    assert "notes/in/: " in printed.out + printed.err or " .../: " in printed.out + printed.err
+    if setting == "term":
+        assert "alcon" not in printed.out + printed.err
+
+
+def test_setup_carries_terminal_only_settings():
+    """Pasted setup must serve the same vault with the same privacy settings."""
+    env = {"WEFT_VAULT": "/my vault", "WEFT_CONFIG": "/c.json"}
+    shown = doctor.client_setup(["/x/weft", "serve"], env)
+    assert "-e 'WEFT_VAULT=/my vault'" in shown
+    desktop = json.loads(shown.splitlines()[-1])["mcpServers"]["weft"]
+    assert desktop["env"] == {"WEFT_VAULT": "/my vault", "WEFT_CONFIG": "/c.json"}
+
+
+def test_excluded_name_holding_a_term_is_not_printed(config, vault_dir):
+    """Doctor output may be pasted somewhere: terms are counted, not shown."""
+    (vault_dir / "Falcon plans").mkdir()
+    add_redact_terms(config, ["Falcon"])
+    add_excluded(config, ["Falcon plans"])
+    text = "\n".join(text for _, text in _run(config))
+    assert "alcon" not in text
+    assert "Left out: [REDACTED:term] plans" in text
