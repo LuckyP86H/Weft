@@ -205,3 +205,38 @@ def test_peek_unique_fails_where_a_write_would(vault_dir):
         vault.peek_unique("blocked/inbox", "n.md")
     with pytest.raises(VaultError, match="blocked by a file"):
         vault.peek_unique("blocked", "n.md")
+
+
+def test_an_excluded_path_does_not_exist_for_weft(vault_dir):
+    """Not listed, not opened, not reached by a link, and not written to."""
+    for name in ("Security/a.md", "Security/deep/b.md", "Securities.md", "Diary.md"):
+        (vault_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (vault_dir / name).write_text("x")
+    vault = Vault(vault_dir, excluded=["Security", "diary.md", "notes/"])
+    names = [path.relative_to(vault.root).as_posix() for path in vault.iter_notes()]
+    assert names == ["Securities.md", "inbox/a.md", "top.md"]
+    for given in ("Security/a.md", "security/a.md", "inbox/../Security/a.md", "Diary.md"):
+        assert vault.locate(given) is None
+    try:
+        (vault_dir / "link.md").symlink_to(vault_dir / "Security" / "a.md")
+    except OSError:
+        return
+    assert vault.locate("link.md") is None
+    with pytest.raises(PathEscapeError, match="excluded"):
+        vault.create_unique("Security/new", "x.md", "x")
+    audited = {path.name for path in vault.iter_all_text()}
+    assert "b.md" in audited, "the owner's audit still looks there: the folder syncs"
+
+
+def test_excluded_without_md_and_with_backslashes(vault_dir):
+    """``Journal/Private`` hides the note; a Windows spelling means the same."""
+    (vault_dir / "Journal").mkdir()
+    (vault_dir / "Journal" / "Private.md").write_text("x")
+    (vault_dir / "Private").mkdir()
+    (vault_dir / "Private" / "deep.md").write_text("x")
+    vault = Vault(vault_dir, excluded=["Journal/Private", "Private\\deep.md"])
+    shown = {path.relative_to(vault_dir).as_posix() for path in vault.iter_notes()}
+    assert "Journal/Private.md" not in shown
+    assert "Private/deep.md" not in shown
+    assert vault.excluded_missing() == []
+    assert Vault(vault_dir, excluded=["Secruity", "notes"]).excluded_missing() == ["Secruity"]

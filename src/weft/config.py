@@ -11,7 +11,10 @@ re-pointing one setting, not editing code. The path is looked up in this order
 If none is set, resolution fails with instructions. It never guesses.
 
 The same file can also name the folder captures go to (``inbox_dir``, set by
-``weft config set-inbox``), relative to the vault so it moves with it.
+``weft config set-inbox``), relative to the vault so it moves with it, and what
+the agent must not see: words to redact (``redact_terms``) and folders or notes
+to leave out (``excluded``). That list of sensitive words never goes into the
+vault, where syncing or publishing would give away the very words it hides.
 
 This module only answers "where". It knows nothing about MCP or what is
 inside the vault. Every input (env, config path) is passed in, so tests need no
@@ -25,13 +28,15 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 ENV_VAULT = "WEFT_VAULT"
 ENV_CONFIG = "WEFT_CONFIG"
-KNOWN_KEYS = ("vault_path", "inbox_dir")
+_TEXT_KEYS = ("vault_path", "inbox_dir")
+_LIST_KEYS = ("redact_terms", "excluded")
+KNOWN_KEYS = _TEXT_KEYS + _LIST_KEYS
 
 
 class ConfigError(Exception):
@@ -79,12 +84,17 @@ def read_user_config(config_path: Path) -> dict:
     A misspelled ``inbox_dir`` would otherwise file captures in the wrong place.
     """
     data = _load(config_path)
-    for key in KNOWN_KEYS:
+    for key in _TEXT_KEYS:
         if key in data and not (isinstance(data[key], str) and data[key].strip()):
             raise ConfigError(
                 f"{config_path}: {key} must be a non-empty string. "
                 "Fix it by hand, or save it again with weft config."
             )
+    for key in _LIST_KEYS:
+        value = data.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            # The value is not repeated: it may be the very words to hide.
+            raise ConfigError(f"{config_path}: {key} must be a list of strings.")
     if unknown := [key for key in data if key not in KNOWN_KEYS]:
         raise ConfigError(
             f"{config_path} has an unknown key: {', '.join(map(repr, unknown))}. "
@@ -138,7 +148,83 @@ def save_inbox_dir(config_path: Path, inbox_dir: str) -> str:
     return inbox_dir
 
 
-def _save_key(config_path: Path, key: str, value: str) -> None:
+def read_redact_terms(config_path: Path) -> tuple[str, ...]:
+    """The words to redact, besides what Weft recognises by itself."""
+    stored = read_user_config(config_path).get("redact_terms", [])
+    return tuple(_validate_term(term) for term in stored)
+
+
+def read_excluded(config_path: Path) -> tuple[str, ...]:
+    """Vault-relative folders and notes the agent must not see (POSIX)."""
+    source = f"config file {config_path}"
+    stored = read_user_config(config_path).get("excluded", [])
+    return tuple(_validate_excluded(path, source) for path in stored)
+
+
+def add_redact_terms(config_path: Path, terms: Sequence[str]) -> int:
+    """Add words to redact. Returns how many there are now."""
+    return len(_add(config_path, "redact_terms", [_validate_term(term) for term in terms]))
+
+
+def remove_redact_terms(config_path: Path, terms: Sequence[str]) -> int:
+    """Take words off the list. Returns how many are left."""
+    return len(_remove(config_path, "redact_terms", terms, _validate_term))
+
+
+def add_excluded(config_path: Path, paths: Sequence[str]) -> list[str]:
+    """Leave out folders or notes. Returns the whole list."""
+    valid = [_validate_excluded(path, "the path you gave") for path in paths]
+    return _add(config_path, "excluded", valid)
+
+
+def remove_excluded(config_path: Path, paths: Sequence[str]) -> list[str]:
+    """Stop leaving out folders or notes. Returns what is still left out."""
+    return _remove(
+        config_path, "excluded", paths, lambda path: _validate_excluded(path, "the path you gave")
+    )
+
+
+def _stored(config_path: Path, key: str) -> list[str]:
+    """The stored list, validated and normalised the way reads see it.
+
+    A hand-edited entry ("Project  Falcon", "Security/", a duplicate in
+    another case) must not survive a write unchanged: it would count twice,
+    refuse removal by its normal spelling, or keep the server from starting.
+    """
+    validate = _validate_term if key == "redact_terms" else (
+        lambda path: _validate_excluded(path, f"config file {config_path}")
+    )
+    merged: dict[str, str] = {}
+    for value in read_user_config(config_path).get(key, []):
+        checked = validate(value)
+        merged.setdefault(checked.casefold(), checked)
+    return list(merged.values())
+
+
+def _add(config_path: Path, key: str, values: list[str]) -> list[str]:
+    """Add to a list setting, skipping what is there already in another case."""
+    merged = {value.casefold(): value for value in _stored(config_path, key)}
+    for value in values:
+        merged.setdefault(value.casefold(), value)
+    _save_key(config_path, key, list(merged.values()))
+    return list(merged.values())
+
+
+def _remove(
+    config_path: Path, key: str, values: Sequence[str], validate: Callable[[str], str]
+) -> list[str]:
+    """Remove from a list setting. All of ``values`` must be in it, or nothing changes:
+    a typo would otherwise look like success."""
+    stored = _stored(config_path, key)
+    wanted = {validate(value).casefold() for value in values}
+    if missing := wanted - {value.casefold() for value in stored}:
+        raise ConfigError(f"{len(missing)} of these are not in {key}. Nothing was changed.")
+    left = [value for value in stored if value.casefold() not in wanted]
+    _save_key(config_path, key, left)
+    return left
+
+
+def _save_key(config_path: Path, key: str, value: str | list[str]) -> None:
     """Set one key in the user config, keeping the others, even unknown ones.
 
     The new file is written beside the old one and renamed over it, so a
@@ -157,7 +243,7 @@ def _save_key(config_path: Path, key: str, value: str) -> None:
         )
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(data, indent=2) + "\n")
+                stream.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, config_path)
@@ -198,7 +284,8 @@ def resolve_vault(
 
 
 def _validate_inbox_dir(value: str, source: str) -> str:
-    path = PurePath(value.strip())
+    # A Windows spelling typed on any system means the same folder.
+    path = PurePath(value.strip().replace("\\", "/"))
     if not path.parts or path.is_absolute() or ".." in path.parts:
         raise ConfigError(
             f"Inbox folder from {source} must be a folder inside the vault, "
@@ -208,6 +295,25 @@ def _validate_inbox_dir(value: str, source: str) -> str:
         raise ConfigError(
             f"Inbox folder from {source} is hidden (a name starting with a dot), "
             f"so search would never find the notes in it: {value!r}"
+        )
+    return path.as_posix()
+
+
+def _validate_term(term: str) -> str:
+    """A term of two letters or digits at least. Errors don't repeat it."""
+    term = " ".join(term.split())
+    if sum(ch.isalnum() for ch in term) < 2:
+        raise ConfigError("A redact_terms entry needs at least two letters or digits.")
+    return term
+
+
+def _validate_excluded(value: str, source: str) -> str:
+    # A Windows spelling typed on any system means the same folder.
+    path = PurePath(value.strip().replace("\\", "/"))
+    if not path.parts or path.is_absolute() or ".." in path.parts:
+        raise ConfigError(
+            f"An excluded path from {source} must be a folder or note inside the vault, "
+            f"like \"Security\" or \"Journal/Private.md\": {value!r}"
         )
     return path.as_posix()
 

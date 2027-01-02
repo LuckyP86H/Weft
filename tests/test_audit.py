@@ -45,7 +45,7 @@ def test_a_file_too_big_to_check_is_reported(leaky_vault):
     """Not checked is not the same as clean, so it must show up."""
     (leaky_vault / "big.md").write_bytes(b"a" * (MAX_NOTE_BYTES + 1))
     assert "NOT CHECKED" in next(
-        describe(f) for f in audit(Vault(leaky_vault)) if f.path == "big.md"
+        describe(f, ()) for f in audit(Vault(leaky_vault)) if f.path == "big.md"
     )
 
 
@@ -164,7 +164,7 @@ def test_clean_vault_exits_zero(tmp_path, capsys):
 def test_terminal_escapes_in_a_file_name_are_not_printed(tmp_path):
     """A crafted name must not be able to drive the owner's terminal."""
     (tmp_path / "a\x1b[2Jb.md").write_text("mail a@b.com")
-    line = describe(next(audit(Vault(tmp_path))), show_path=True)
+    line = describe(next(audit(Vault(tmp_path))), (), show_path=True)
     assert line.isprintable()
 
 

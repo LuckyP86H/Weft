@@ -1,7 +1,9 @@
 """The read boundary: raw vault text and secret-looking names never reach a client."""
 
 import ast
+import itertools
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -71,6 +73,20 @@ def test_only_reading_py_reads_vault_files():
     assert readers <= {"reading.py", "config.py", "discovery.py"}
 
 
+def test_every_scrub_call_says_which_terms():
+    """A call without the owner's terms would let those words out without a word."""
+    package = Path(weft.__file__).parent
+    calls = [
+        (path.name, node.lineno, len(node.args))
+        for path in package.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "") in ("scrub", "scrub_path")
+    ]
+    assert len(calls) > 10  # the check itself still works
+    assert [call for call in calls if call[2] != 2] == []
+
+
 async def test_secret_looking_paths_are_withheld_and_counted(vault_dir):
     """Such notes are in no result; vault_info says how many there are, not which."""
     for name in SECRET_NAMES:
@@ -103,21 +119,26 @@ async def test_every_refused_note_path_gives_the_same_error(vault_dir):
     put(vault_dir, "huge.md", "falcon " * (reading.MAX_NOTE_BYTES // 7 + 1))
     make_link(vault_dir / "link.md", vault_dir / ".trash" / "x.md")
     errors = set()
-    for path in (
+    paths = (
         "missing.md",
+        "missing",
+        "[[missing]]",
         ".trash/x.md",
         ".trash/missing.md",
         "../outside.md",
         "link.md",
         "huge.md",
         SECRET_NAMES[0],
+        SECRET_NAMES[0].rpartition("/")[2].removesuffix(".md"),  # by name alone
         "notes/eve@acme.com.md",  # does not exist
-    ):
-        result = await call(vault_dir, "weft_suggest_links", note_path=path)
+    )
+    for tool, path in itertools.product(("weft_suggest_links", "weft_read_note"), paths):
+        result = await call(vault_dir, tool, note_path=path)
         assert result.is_error
         message = result.content[0].text
         assert "@acme" not in message
-        errors.add(message.replace(path, "PATH").replace("notes/[REDACTED:email]", "PATH"))
+        # What is left once the tool's name and the path asked for are taken out.
+        errors.add(re.sub(r"^.* No markdown note at: .* \(it is", "(it is", message))
     assert len(errors) == 1
 
 
@@ -309,3 +330,76 @@ async def test_a_pipe_named_like_a_note_is_skipped_not_waited_on(vault_dir):
     os.mkfifo(vault_dir / "pipe.md")
     found = await call(vault_dir, "weft_search", query="falcon")
     assert [h["path"] for h in found.structured_content["result"]] == ["good.md"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "found"),
+    [
+        ("notes/b.md", "notes/b.md"),
+        ("notes/b", "notes/b.md"),
+        ("b", "notes/b.md"),
+        ("B", "notes/b.md"),
+        ("[[b]]", "notes/b.md"),
+        ("[[notes/b#Heading|alias]]", "notes/b.md"),
+        ("c# tips", "notes/C# tips.md"),
+        ("cafe\u0301", "caf\u00e9.md"),
+        ("Plan", "Plan.md"),  # the one at the root, as in Obsidian
+        ("work/plan", "work/Plan.md"),
+    ],
+)
+def test_a_note_is_found_by_path_name_or_link(vault_dir, asked, found):
+    """An agent may use the path from a search, or a [[link]] it saw in a note."""
+    for name in ("notes/C# tips.md", "caf\u00e9.md", "Plan.md", "work/Plan.md"):
+        put(vault_dir, name, "text")
+    path, _ = reading.read_note(Vault(vault_dir), asked)
+    assert path == vault_dir.resolve() / found
+
+
+@pytest.mark.parametrize("asked", ["", " ", "/", ".md", "[[]]", "[[#x]]", "otes/b", "..", "notes"])
+def test_a_partial_or_empty_name_finds_nothing(vault_dir, asked):
+    """Only whole names match, so a guess at part of one is refused."""
+    with pytest.raises(reading.NoteNotFoundError):
+        reading.read_note(Vault(vault_dir), asked)
+
+
+def test_namesakes_are_listed_but_withheld_ones_are_not(vault_dir):
+    """The agent picks between notes it may see, and never hears of another."""
+    for folder in ("x", "y", "eve@acme.com"):
+        put(vault_dir, f"{folder}/same.md", "text")
+    with pytest.raises(reading.NoteNotFoundError) as refused:
+        reading.read_note(Vault(vault_dir), "same")
+    assert "2 notes have that name: x/same.md, y/same.md." in str(refused.value)
+    assert "acme" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("text", "pages"),
+    [
+        ("", [""]),
+        ("short", ["short"]),
+        ("exactly10!", ["exactly10!"]),
+        ("aaaaaaa\nbbbbbb", ["aaaaaaa\n", "bbbbbb"]),  # cut at the line break
+        ("a\nbbbbbbbbbbbb", ["a\nbbbbbbbb", "bbbb"]),  # too early to cut there
+    ],
+)
+def test_pages_join_up_to_the_whole_text(text, pages):
+    """Nothing is lost or repeated between pages."""
+    got, offset = [], 0
+    while offset is not None:
+        part, offset = reading.page(text, offset, size=10)
+        got.append(part)
+    assert got == pages
+
+
+@pytest.mark.parametrize(
+    ("path", "withheld"),
+    [
+        ("Project/Falcon.md", True),
+        ("Archive/Project/Falcon/plan.md", True),
+        ("Calls/2026/555/0132.md", False),
+        ("Journal/2026/12/31.md", False),
+    ],
+)
+def test_folders_can_spell_a_term_but_not_a_phone_number(path, withheld):
+    """A term split over folders is still the term; dates in folders are just dates."""
+    assert (reading.scrub_path(path, ("Project Falcon",)) != path) is withheld

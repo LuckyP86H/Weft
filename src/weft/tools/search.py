@@ -37,13 +37,13 @@ def register(mcp: MCPServer, vault: Vault) -> None:
             int, Field(ge=1, le=MAX_LIMIT, description="Maximum number of results.")
         ] = DEFAULT_LIMIT,
     ) -> list[dict[str, Any]]:
-        """Search the vault's markdown notes for any of the query's words.
+        """Search the vault's markdown notes, text and file names, for any of the query's words.
 
         Pick words, not a whole question: 膝盖 疼 rather than 膝盖疼怎么办. Each is
-        matched as it is, anywhere in the text, with no quotes or operators.
-        File names are not searched. Case-insensitive. Results are ranked by how
-        often the words appear (highest first), each with its vault-relative
-        path, a short snippet around the first match, and its score. Results
-        are scrubbed.
+        matched as it is, anywhere, with no quotes or operators.
+        Case-insensitive. Results are ranked by how often the words appear
+        (highest first; a word in the file name counts as 10), each with its
+        vault-relative path, a short snippet around the first match, and its
+        score. Results are scrubbed; weft_read_note gives the whole note.
         """
         return [asdict(hit) for hit in search(vault, query, limit)]

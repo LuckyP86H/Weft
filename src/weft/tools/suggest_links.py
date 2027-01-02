@@ -31,7 +31,7 @@ def register(mcp: MCPServer, vault: Vault) -> None:
             str | None,
             Field(
                 min_length=1,
-                description="Vault-relative path of an existing note; .md is optional.",
+                description="Path, name or [[link]] of an existing note.",
             ),
         ] = None,
         text: Annotated[
@@ -51,9 +51,6 @@ def register(mcp: MCPServer, vault: Vault) -> None:
         words, most telling first. Notes the input already links to are left
         out. Nothing is written; you decide which links to insert.
         """
-        # Agents often name a note the way Obsidian shows it, without .md.
-        if note_path and not note_path.endswith(".md"):
-            note_path += ".md"
         try:
             suggestions = suggest_links(vault, note_path=note_path, text=text, limit=limit)
         except (ValueError, VaultError) as exc:

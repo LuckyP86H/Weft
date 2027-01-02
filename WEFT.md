@@ -69,7 +69,7 @@ Two layers. v0.1 ships layer 2; layer 1 is parked (see §8).
 | Email addresses | Regex | `[REDACTED:email]` |
 | Phone numbers | Structure: North American, Chinese, or a `+`/`00` prefix; other 10-12 digit numbers only after a word such as `phone` or `电话` | `[REDACTED:phone]` |
 | ID and card numbers | Chinese resident ID, payment card and IBAN numbers with a valid check digit | `[REDACTED:id_number]` |
-| Configured terms | User's `redact_terms` list (milestone 6, not built yet): company name, project codenames, team names, internal URLs | `[REDACTED:term]` |
+| Configured terms | User's `redact_terms` list, case-insensitive, with any spacing, `-` or `_` between its words: company name, project codenames, team names, internal URLs | `[REDACTED:term]` |
 
 Markers are visible on purpose — you should *see* what was removed.
 
@@ -85,8 +85,8 @@ in a later layer, or in the agent's judgment).
 ### `weft_scrub`
 - **In:** `{ text: string }`
 - **Out:** `{ scrubbed_text, redactions: [{category, count}] }`
-- **Behavior:** pure function, no file I/O. Runs the §3 patterns (`redact_terms`
-  joins them in milestone 6).
+- **Behavior:** pure function, no file I/O. Runs the §3 patterns, then
+  the user's `redact_terms`.
 - **Why first:** the testable core. Table-driven unit tests live here.
 
 ### `weft_capture`
@@ -112,13 +112,38 @@ in a later layer, or in the agent's judgment).
 - **In:** `{ query: string, limit?: number }` (default limit 10)
 - **Out:** `[{ path, snippet, score }]`
 - **Behavior:** case-insensitive full-text search over `*.md` in the vault,
-  ranked by simple term frequency. Snippet = ~2 lines around first match.
+  ranked by simple term frequency; a word in the file name counts as 10
+  mentions. Snippet = ~2 lines around first match, or the opening lines when
+  only the name matched.
   Matching runs on the scrubbed note with the markers taken out. If it ran on
   the raw note, a hidden value could be guessed letter by letter from which
   queries hit.
 
+### `weft_read_note`
+- **In:** `{ note_path: string, offset?: number }`. `note_path` is a path (`.md`
+  optional), a name, or a `[[link]]` as another note or `weft_suggest_links` writes it.
+- **Out:** `{ note_path, text, next_offset, total_chars }`
+- **Behavior:** the whole note is scrubbed, then cut into pages of up to 10,000
+  characters, at a line break where possible. `next_offset` is null on the last
+  page. A name that several notes share is refused with their paths; a hidden,
+  withheld or missing note gets one and the same error.
+- **Why:** a snippet says where something is, not what it says. Without this the
+  agent answers from two lines, or reads the file through another tool that
+  scrubs nothing.
+
+### `weft_recent`
+- **In:** `{ days?: number, limit?: number }` (defaults 7 and 20)
+- **Out:** `[{ path, title, date, dated_by, source_type }]`, newest first
+- **Behavior:** a note's date is the `created` field in its frontmatter, or the
+  file's last change when it has none (`dated_by` says which). A `created`
+  date can be newer than a preserved file time, so an old file is still read
+  when it names a month of the period. Dates more than a day in the future are
+  left out.
+- **Why:** search needs a word to look for; "what did I capture this week?" has
+  none. It is also what a weekly review starts from.
+
 ### `weft_suggest_links`
-- **In:** `{ note_path: string }` (`.md` optional) or `{ text: string }`
+- **In:** `{ note_path: string }` (path, name or `[[link]]`) or `{ text: string }`
 - **Out:** `[{ candidate: "[[Note Title]]", score, matched_terms: [...] }]`
 - **Behavior:** scrub both sides, then tokenize (stopword-filtered, CJK as
   two-character terms), so `matched_terms` never carries a piece of a secret;
@@ -129,7 +154,7 @@ in a later layer, or in the agent's judgment).
 - **Why not auto-link:** linking is a judgment call → belongs in the agent.
 
 ### `weft_vault_info`
-- **In:** nothing. **Out:** `{ root, is_obsidian_vault, note_count, notes_withheld, conventions_file }`
+- **In:** nothing. **Out:** `{ root, is_obsidian_vault, note_count, notes_withheld, paths_excluded, conventions_file }`
 - **Behavior:** reports which vault the server is bound to, and how many notes
   are withheld because their path looks like it holds something sensitive. Milestone 0's
   proof-of-wiring tool, and the first call to make when something looks wrong.
@@ -140,7 +165,8 @@ in a later layer, or in the agent's judgment).
 - **Errors name the argument, not its value,** and values stay out of the log.
   The one exception is a `note_path` that isn't found, which comes back scrubbed.
 - **Reads go through `reading.py`:** visible notes inside the vault only, whole
-  file, scrubbed.
+  file, scrubbed. The scrubbed text stays in memory until the file changes, so
+  only the first search after a start pays for scrubbing. Raw text is not kept.
 
 ### Command `weft audit` (not a tool)
 - Lists existing text files the scrubber would change (notes, plugin
@@ -148,6 +174,15 @@ in a later layer, or in the agent's judgment).
   how many files were checked; `--json` for scripts. It
   edits nothing, because Weft never edits existing notes. It is a terminal
   command because an agent has no use for a map of where secrets live.
+
+### Command `weft doctor` (not a tool)
+- Checks what a client would run into: the Python version, the vault, the inbox
+  (without writing to it), withheld notes, and settings that only this terminal
+  has. Then it prints the command and JSON to paste into Claude Code and Claude
+  Desktop — carrying `WEFT_VAULT`/`WEFT_CONFIG` when only the terminal has
+  them, or `--vault` when doctor was given one — and counts the captures
+  (notes, days, in Chinese), which is what the
+  definition of done in §9 asks for. Exit code 1 when something must be fixed.
 
 ### Resource `weft://conventions`
 - **What:** the vault's own `AGENTS.md` (frontmatter fields, folders, hubs),
@@ -186,9 +221,18 @@ you re-point Weft after moving to a new machine.
 
 `inbox_dir` lives in the same user config file (`weft config set-inbox`). It is
 vault-relative, must stay inside the vault, and defaults to `inbox`.
-`redact_terms` is still to come: it names your sensitive terms, so storing it
-*inside* a vault you sync or publish would leak the very list the scrubber
-hides. It goes in the user config file too.
+
+Two lists say what the agent must not see. They are in the user config file
+too, and `weft config show` counts the terms instead of printing them.
+
+- `redact_terms` (`weft config add-term`): words of your own to redact. Storing
+  them *inside* a vault you sync or publish would leak the very list the
+  scrubber hides. A note with a term in its path is withheld. Weft refuses to
+  start when the list is broken or the inbox's own name holds a term.
+- `excluded` (`weft config exclude`): folders or notes, relative to the vault.
+  `Vault` itself leaves them out, so no tool can list, read, link to or write
+  into one, not even through a symlink. Case is ignored, because on macOS
+  `security/` opens `Security/`. `weft audit` still looks there.
 
 ## 6. Note format
 
@@ -240,15 +284,18 @@ weft/
     discovery.py          # read-only: vaults Obsidian already knows about
     vault.py              # safe filesystem boundary (path-escape guard, note listing)
     reading.py            # the one place note text is read: whole file in, scrubbed text out
+    cache.py              # scrubbed notes kept in memory until the file changes; never on disk
     tools/                # thin MCP adapters, one module per tool or resource: register(mcp, vault)
     server.py             # composition root: build_server(vault) -> MCPServer
-    cli.py                # `weft serve`, `weft audit`, `weft config show|detect|set-vault|set-inbox`
+    cli.py                # `weft serve`, `weft audit`, `weft doctor`, `weft config ...`
     scrub.py              # (milestone 1) hygiene layer, pure functions; the one entry point
     scrub_labels.py       #   secrets found by their label: password: x, tables, headings
     scrub_numbers.py      #   phone, ID card and payment card numbers
     capture.py            # (milestone 2) frontmatter + filename generation + inbox write
     search.py             # (milestone 3) term-frequency search, pure functions
+    recent.py             # notes by date, and how many of them Weft captured
     links.py              # (milestone 4) token-overlap link suggestions, pure functions
+    doctor.py             # is the setup right, and what to paste into a client
     audit.py              # which existing notes hold something secret-looking, for the owner
   tests/                  # one file per layer; test_cli_stdio.py runs the real server
 ```
@@ -289,7 +336,7 @@ Run locally: `uv run weft serve` (stdio JSON-RPC), or without uv:
 4. `weft_suggest_links` (done)
 5. `claude mcp add` → dogfood for one week on real daily inputs (after
    phase 3.5 below, on a vault with personal notes only)
-6. Per-vault settings (`redact_terms`; `inbox_dir` is done) + README polish
+6. Settings (`inbox_dir`, `redact_terms`, `excluded`) + README polish (done)
 
 Planning talks in phases. This is how they map to the milestones:
 
@@ -298,9 +345,9 @@ Planning talks in phases. This is how they map to the milestones:
 | 1 | 0, the foundation | done |
 | 2 | 1-2, `weft_scrub` and `weft_capture` | done |
 | 3 | 3-4, `weft_search` and `weft_suggest_links`, plus `weft://conventions` | code done |
-| 3.5 | scrubbing and read fixes, strict input, `weft audit`; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
-| 4 | excluded folders and `redact_terms` (6), during the dogfood week; work notes only after both | later |
-| 5 | shaped by the dogfood week: `weft_read_note`, a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
+| 3.5 | scrubbing and read fixes, strict input, `weft audit`; plus `weft_read_note`, `weft_recent` and `weft doctor`, which the week needs; then the dogfood week (5) starts on a personal-only vault ([guide](docs/dogfood-week.md)) | code done, week next |
+| 4 | excluded folders and `redact_terms` (6); work notes only after the dogfood week has tried both | code done |
+| 5 | shaped by the dogfood week: a contract block in the vault's AGENTS.md, linked captures, possibly guarded edits | later |
 
 **Definition of done for v0.1:** at least 10 captures on 4 or more days, 3 or
 more of them in Chinese, all created by `weft_capture`; planted fake secrets and
@@ -370,8 +417,8 @@ not a Resource or a Prompt. (Rule of thumb: tools *do* things, resources
 
 **`weft_scrub` — "is this safe to store?"**
 Paste anything work-adjacent into the Inspector first. If the report shows
-`[REDACTED:term]` hits, your `redact_terms` list is doing its job. Once
-`redact_terms` lands (milestone 6), tune it until real work notes come back clean.
+`[REDACTED:term]` hits, your `redact_terms` list is doing its job. Tune it
+until real work notes come back clean.
 
 **`weft_capture` — the daily driver.**
 In Claude Code or Claude Desktop, just talk:
@@ -379,7 +426,6 @@ In Claude Code or Claude Desktop, just talk:
 - *"quick thought: Bible study tonight was about stewardship"*
 - *"I read a PR that used CRDTs for collaborative editing, work-related"*
   → the agent picks `source_type: work`, the server scrubs company terms
-  (once `redact_terms` lands in milestone 6),
   the note lands in your inbox folder with `scrubbed: true`.
 
 **`weft_search` — "what did I think about X?"**
@@ -416,7 +462,7 @@ already has the note's `type`, `domain` and `summary`.
 ### A day in the life (the end goal, in miniature)
 
 - **Morning:** article → `weft_capture` → filed in 5 seconds, no filing system to maintain.
-- **Work:** PR insight → captured with `source_type: work` → company terms auto-redacted (once `redact_terms` lands) → safe in your personal vault.
+- **Work:** PR insight → captured with `source_type: work` → company terms auto-redacted → safe in your personal vault.
 - **Evening:** fleeting thought → captured → `weft_suggest_links` connects it to last week's book note → new idea you wouldn't have had.
 - **Weekend:** `weft_search` across the week → review in Obsidian graph → inspiration compounds.
 

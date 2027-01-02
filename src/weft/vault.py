@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import contextlib
 import os
-from collections.abc import Iterator
+import unicodedata
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,15 @@ TEXT_SUFFIXES = frozenset(
 def is_text_file(path: Path) -> bool:
     """True for a file ``weft audit`` should look inside."""
     return path.suffix.lower() in TEXT_SUFFIXES or path.name.lower().startswith(".env")
+
+
+def _path_key(relative: str) -> str:
+    """How excluded paths are compared: no case, one form for accented letters.
+
+    On macOS and Windows ``security/x.md`` opens ``Security/x.md``. Elsewhere this
+    may exclude a namesake too, which is the safe way to be wrong.
+    """
+    return unicodedata.normalize("NFC", relative).casefold()
 
 
 class VaultError(Exception):
@@ -52,11 +62,23 @@ class VaultInfo:
 class Vault:
     """A directory treated as the boundary: nothing escapes it."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, *, excluded: Iterable[str] = (), redact_terms: Iterable[str] = ()
+    ) -> None:
+        """Open the folder ``root`` with the owner's privacy settings for it.
+
+        Nothing under an ``excluded`` path exists as far as Weft is concerned.
+        ``redact_terms`` are only carried here, for whoever scrubs its notes.
+        """
         root = root.expanduser().resolve()
         if not root.is_dir():
             raise VaultError(f"Vault is not a directory: {root}")
         self.root = root
+        self.excluded = tuple(excluded)
+        self.redact_terms = tuple(redact_terms)
+        self._excluded_keys = tuple(
+            _path_key(path.replace("\\", "/")).strip("/") for path in self.excluded
+        )
 
     def resolve(self, relative: str | Path) -> Path:
         """Map a vault-relative path to an absolute one, refusing escapes.
@@ -68,16 +90,48 @@ class Vault:
             raise PathEscapeError(f"Path escapes the vault: {relative}")
         return candidate
 
+    def is_excluded(self, relative: str) -> bool:
+        """True when a vault-relative path is left out, for display decisions."""
+        return self._is_excluded(self.root / relative)
+
+    def _is_excluded(self, path: Path) -> bool:
+        """True for an excluded path and everything under it."""
+        key = _path_key(path.relative_to(self.root).as_posix())
+        return any(
+            key in (under, f"{under}.md") or key.startswith(f"{under}/")
+            for under in self._excluded_keys
+        )
+
     def _is_visible(self, path: Path) -> bool:
-        """True for a path inside the vault with no dot file or folder in it.
+        """True for a path inside the vault that is neither hidden nor excluded.
 
         Dot folders are Obsidian's and other tools' own (``.obsidian``,
         ``.trash``, ``.git``), never user notes; Obsidian hides them too.
         ``..`` is refused by the same test: no vault-relative path needs it.
         """
-        return path.is_relative_to(self.root) and not any(
-            part.startswith(".") for part in path.relative_to(self.root).parts
+        return (
+            path.is_relative_to(self.root)
+            and not any(part.startswith(".") for part in path.relative_to(self.root).parts)
+            and not self._is_excluded(path)
         )
+
+    def excluded_missing(self) -> list[str]:
+        """Excluded entries that match nothing in the vault: likely typos.
+
+        Compared the way exclusion itself compares (no case, one accent
+        form, ``.md`` optional), so a working entry is never reported.
+        """
+        present = set()
+        for folder, subfolders, files in self.root.walk():
+            for name in subfolders + files:
+                key = _path_key((folder / name).relative_to(self.root).as_posix())
+                present.add(key)
+                present.add(key.removesuffix(".md"))
+        return [
+            entry
+            for entry, key in zip(self.excluded, self._excluded_keys, strict=True)
+            if key.removesuffix(".md") not in present
+        ]
 
     def locate(self, relative: str | Path) -> Path | None:
         """The real path of a visible file, or None for anything else.
@@ -95,11 +149,11 @@ class Vault:
         return None
 
     def _target_dir(self, directory: str) -> Path:
-        """The folder to write into. A link into a hidden folder is refused:
-        a note there could never be found again."""
+        """The folder to write into. A hidden or excluded one is refused,
+        also behind a link: a note there could never be found again."""
         target = self.resolve(directory)
         if not self._is_visible(target):
-            raise PathEscapeError("The inbox folder leads into a hidden folder")
+            raise PathEscapeError("The inbox folder leads into a hidden or excluded folder")
         return target
 
     def _candidate_names(self, filename: str) -> Iterator[str]:
@@ -202,7 +256,7 @@ class Vault:
         found: list[Path] = []
         for folder, subfolders, files in self.root.walk():
             if not hidden:
-                subfolders[:] = [name for name in subfolders if not name.startswith(".")]
+                subfolders[:] = [name for name in subfolders if self._is_visible(folder / name)]
             found += [
                 folder / name
                 for name in files
