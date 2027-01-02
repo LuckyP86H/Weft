@@ -389,3 +389,17 @@ def test_pages_join_up_to_the_whole_text(text, pages):
         part, offset = reading.page(text, offset, size=10)
         got.append(part)
     assert got == pages
+
+
+@pytest.mark.parametrize(
+    ("path", "withheld"),
+    [
+        ("Project/Falcon.md", True),
+        ("Archive/Project/Falcon/plan.md", True),
+        ("Calls/2026/555/0132.md", False),
+        ("Journal/2026/12/31.md", False),
+    ],
+)
+def test_folders_can_spell_a_term_but_not_a_phone_number(path, withheld):
+    """A term split over folders is still the term; dates in folders are just dates."""
+    assert (reading.scrub_path(path, ("Project Falcon",)) != path) is withheld

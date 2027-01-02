@@ -197,7 +197,12 @@ def _doctor(cli_vault: str | None = None) -> int:
     command = server_command()
     if cli_vault:
         command = [*command, "--vault", str(Path(cli_vault).expanduser().resolve())]
-    env = {name: os.environ[name] for name in ("WEFT_VAULT", "WEFT_CONFIG") if name in os.environ}
+    # Full paths: the app starts the server in a folder of its own choosing.
+    env = {
+        name: str(Path(os.environ[name]).expanduser().resolve())
+        for name in ("WEFT_VAULT", "WEFT_CONFIG")
+        if name in os.environ
+    }
     if cli_vault:
         env.pop("WEFT_VAULT", None)
     print(f"\nTo connect a client:\n{client_setup(command, env)}")

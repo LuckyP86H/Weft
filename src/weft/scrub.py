@@ -35,11 +35,12 @@ _START = r"(?a:\b)"
 _END = r"(?a:\b)"
 # Characters that show nothing: a zero-width space inside "password:" or a token
 # hides it from every rule. Joiners are kept between other scripts and emoji,
-# where they do change what is shown.
+# where they do change what is shown. So are variation selectors, except after a
+# letter: they make the difference between ❤️ and ❤, and hold 1️⃣ together.
 _CJK = "\u3000-\u9fff\uff00-\uffef"
 _INVISIBLE = re.compile(
     rf"[\u200b\u2060-\u2064\ufeff\u00ad\u180e\u034f\u061c\u200e\u200f"
-    rf"\u202a-\u202e\u2066-\u2069\ufe00-\ufe0f]"
+    rf"\u202a-\u202e\u2066-\u2069]|(?<=[A-Za-z\u3400-\u9fff])[\ufe00-\ufe0f]+"
     rf"|(?<=[!-~{_CJK}])[\u200c\u200d]+"
     rf"|(?<![\u200c\u200d])[\u200c\u200d]++(?=[!-~{_CJK}])"
 )

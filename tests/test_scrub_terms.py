@@ -83,3 +83,9 @@ def test_more_spellings_of_a_term(term, text):
     assert result.redactions
     assert "alcon" not in result.scrubbed_text
     assert "AIs" not in result.scrubbed_text
+
+
+def test_emoji_survive_a_redaction():
+    """The same invisible characters that can split a word hold an emoji together."""
+    emoji = "❤\ufe0f ☀\ufe0f 1\ufe0f\u20e3 👨\u200d👩\u200d👧"
+    assert scrub(f"{emoji} Fal\ufe0fcon", ["Falcon"]).scrubbed_text == f"{emoji} [REDACTED:term]"

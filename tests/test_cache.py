@@ -130,3 +130,16 @@ def test_text_scrubbed_with_other_terms_is_not_reused(vault, scrubbed):
     assert _texts(stricter)["b.md"] == "falcon [REDACTED:term]"
     assert _texts(vault)["b.md"] == "falcon eagle"
     assert scrubbed
+
+
+@pytest.mark.parametrize("limit", [{"max_chars": 80}, {"max_entries": 8}])
+def test_a_vault_that_does_not_fit_still_gains(tmp_path, scrubbed, monkeypatch, limit):
+    """Making room for the last notes would push out the ones the next search starts with."""
+    monkeypatch.setattr(reading, "_CACHE", ScrubbedNotes(**limit))
+    for i in range(10):
+        (tmp_path / f"{i}.md").write_text(f"falcon {i:03}")  # 10 characters
+    vault = Vault(tmp_path)
+    _texts(vault)
+    scrubbed.clear()
+    _texts(vault)
+    assert len([text for text in scrubbed if text.startswith("falcon")]) == 2

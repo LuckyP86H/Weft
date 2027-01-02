@@ -78,19 +78,17 @@ class ScrubbedNotes:
             return
         self._drop([path])
         with self._lock:
-            if len(text) > self._max_chars or path in self._notes:
-                return
-            # Make room by forgetting the oldest quarter, not by refusing:
-            # refusing would leave alphabetically late notes re-scrubbed on
-            # every search forever, however often they are read.
-            while self._notes and (
-                self._chars + len(text) > self._max_chars
-                or len(self._notes) >= self._max_entries
+            # Full means full. Every search goes through all notes in the same
+            # order, so the oldest entry is the one it needs first next time:
+            # with room for 990 of 1,000 notes, evicting the oldest scrubs
+            # 1,000 on every search, and refusing the newcomer scrubs 10.
+            if (
+                path not in self._notes
+                and len(self._notes) < self._max_entries
+                and self._chars + len(text) <= self._max_chars
             ):
-                for old in list(self._notes)[: max(1, len(self._notes) // 4)]:
-                    self._chars -= len(self._notes.pop(old)[2])
-            self._notes[path] = (version_of(status), terms, text)
-            self._chars += len(text)
+                self._notes[path] = (version_of(status), terms, text)
+                self._chars += len(text)
 
     def keep_only(self, root: Path, paths: Collection[Path]) -> None:
         """Forget notes under ``root`` that are not in ``paths``: deleted, moved or hidden."""

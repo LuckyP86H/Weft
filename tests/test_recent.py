@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from weft import reading
 from weft.capture import NoteMeta, capture
 from weft.recent import CaptureCounts, count_captures, frontmatter_fields, recent_notes
 from weft.vault import Vault
@@ -86,3 +87,26 @@ def test_created_wins_over_a_preserved_old_file_time(tmp_path):
     _put(tmp_path, "future.md", "---\ncreated: 2999-01-01\n---\nbody")
     found = recent_notes(Vault(tmp_path), now=NOW)
     assert [note.path for note in found] == ["x.md"]
+
+
+@pytest.mark.parametrize(
+    "created", ["2026-12-31", "20261231", "2026-W53-4", "2026-12-31T23:30-05:00"]
+)
+def test_any_iso_date_is_found_in_a_file_with_an_old_time(tmp_path, created):
+    """Old files are only searched for the months of the period, in every form of one."""
+    _put(tmp_path, "x.md", f"---\ncreated: {created}\n---\nbody", days_ago=90)
+    assert [note.path for note in recent_notes(Vault(tmp_path), now=NOW)] == ["x.md"]
+
+
+def test_old_notes_are_not_scrubbed(tmp_path, monkeypatch):
+    """In a big vault that is the difference between seconds and none."""
+    for i in range(5):
+        _put(tmp_path, f"old {i}.md", "---\ncreated: 2026-01-02\n---\nbody", days_ago=90)
+    _put(tmp_path, "new.md", "body")
+    seen = []
+    real = reading.scrub
+    monkeypatch.setattr(
+        reading, "scrub", lambda text, terms: seen.append(text) or real(text, terms)
+    )
+    assert len(recent_notes(Vault(tmp_path), now=NOW)) == 1
+    assert not any("2026-01-02" in text for text in seen)

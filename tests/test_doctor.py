@@ -166,3 +166,16 @@ def test_excluded_name_holding_a_term_is_not_printed(config, vault_dir):
     text = "\n".join(text for _, text in _run(config))
     assert "alcon" not in text
     assert "Left out: [REDACTED:term] plans" in text
+
+
+def test_pasted_settings_are_full_paths(config, vault_dir, monkeypatch, capsys):
+    """The app starts the server somewhere else, where a relative path means nothing."""
+    monkeypatch.chdir(config.parent)
+    monkeypatch.setenv("WEFT_CONFIG", config.name)
+    monkeypatch.setenv("WEFT_VAULT", vault_dir.name)
+    assert main(["doctor"]) == 0
+    pasted = json.loads(capsys.readouterr().out.splitlines()[-1])["mcpServers"]["weft"]["env"]
+    assert pasted == {
+        "WEFT_CONFIG": str(config.resolve()),
+        "WEFT_VAULT": str(vault_dir.resolve()),
+    }

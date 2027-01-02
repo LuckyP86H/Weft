@@ -97,8 +97,10 @@ def scrub_path(shown: str, terms: Sequence[str]) -> str:
         return joined
     # A term split by the folders themselves ("Project/Falcon.md") is still
     # the term: the separator is the filesystem's, not the writer's prose.
-    spaced = scrub(" ".join(names), terms).scrubbed_text
-    return spaced + dot if spaced != " ".join(names) else joined
+    # Only for terms: numbers in nested date folders would read as a phone number.
+    spaced = scrub(" ".join(names), terms)
+    found = any(redaction.category == "term" for redaction in spaced.redactions)
+    return spaced.scrubbed_text + dot if found else joined
 
 
 def _is_withheld(vault: Vault, path: Path) -> bool:

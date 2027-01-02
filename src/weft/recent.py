@@ -79,14 +79,21 @@ def recent_notes(
 ) -> list[RecentNote]:
     """Notes dated within the last ``days`` days, newest first.
 
-    Every shareable note is read (from memory when unchanged): a ``created``
-    field can be newer than the file's preserved modification time, so the
-    file time alone cannot rule a note out. A date more than a day in the
-    future is a typo or a skewed clock, not a recent note.
+    A ``created`` field can be newer than the file's preserved modification
+    time, so the file time alone cannot rule a note out. But such a note names
+    a month of the period somewhere, and looking for that is far quicker than
+    scrubbing every old note. A date more than a day in the future is a typo or
+    a skewed clock, not a recent note.
     """
     since = now - timedelta(days=days)
     dated: list[tuple[datetime, str, RecentNote]] = []
-    for path, text in read_notes(vault):
+    notes = dict(read_notes(vault, containing=_months(since, now)))
+    notes |= {
+        path: text
+        for path, text in read_notes(vault, changed_since=since.timestamp())
+        if path not in notes
+    }
+    for path, text in notes.items():
         fields = frontmatter_fields(text, vault.redact_terms)
         created = _created(fields)
         when = created or _modified(path)
@@ -104,6 +111,19 @@ def recent_notes(
     dated.sort(key=lambda item: item[1])
     dated.sort(key=lambda item: item[0], reverse=True)
     return [note for _, _, note in dated[:limit]]
+
+
+def _months(since: datetime, now: datetime) -> list[str]:
+    """How the months from ``since`` to ``now`` start an ISO date, in every form
+    ``datetime.fromisoformat`` reads. A day is added at each end for time zones."""
+    day, last = since - timedelta(days=1), now + timedelta(days=1)
+    found: dict[str, None] = {}
+    while day <= last:
+        week_year = day.isocalendar().year
+        for start in (f"{day:%Y-%m}", f"{day:%Y%m}", f"{week_year}-w", f"{week_year}w"):
+            found[start] = None
+        day += timedelta(days=1)
+    return list(found)
 
 
 def _modified(path: Path) -> datetime | None:

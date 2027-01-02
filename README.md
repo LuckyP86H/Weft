@@ -83,6 +83,7 @@ uv run weft config show --terms                            # all settings; witho
 - "Project Falcon" also covers `project-falcon`, `PROJECT_FALCON`, `ProjectFalcon`, `Project.Falcon`, `Project+Falcon` and the two words on two lines. "Acme" also covers `acme_prod` and `AcmeCorp`. A term of up to three ASCII letters or digits has to stand alone (a plural still counts), so "AI" doesn't turn "said" into a marker, but "AIs" goes.
 - A note with a term in its path is withheld from every result — including split by folders, as in `Project/Falcon.md` — like one with an email address in its name. `weft doctor` says how many there are. Excluding `Journal/Private` also hides `Journal/Private.md`, and `weft config exclude` warns at once when a path matches nothing in the vault, so a typo doesn't look like success.
 - Both lists live in `~/.config/weft/config.json`, never in the vault: if you sync or publish the vault, the list would give away the very words it hides.
+- Excluding `Journal` hides the folder and also a note called `Journal.md` next to it.
 - `weft audit` still checks excluded folders, because they sync too. It doesn't report your terms.
 
 ### Check what your vault already holds

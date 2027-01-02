@@ -135,9 +135,10 @@ in a later layer, or in the agent's judgment).
 - **In:** `{ days?: number, limit?: number }` (defaults 7 and 20)
 - **Out:** `[{ path, title, date, dated_by, source_type }]`, newest first
 - **Behavior:** a note's date is the `created` field in its frontmatter, or the
-  file's last change when it has none (`dated_by` says which). Every shareable
-  note is checked, because a `created` date can be newer than a preserved file
-  time; dates more than a day in the future are left out.
+  file's last change when it has none (`dated_by` says which). A `created`
+  date can be newer than a preserved file time, so an old file is still read
+  when it names a month of the period. Dates more than a day in the future are
+  left out.
 - **Why:** search needs a word to look for; "what did I capture this week?" has
   none. It is also what a weekly review starts from.
 
